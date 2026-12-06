@@ -1,0 +1,3842 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmallShop POS — Point of Sale System</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS (XLSX) for reading & writing Excel files -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono for receipt numbers -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            navy: {
+              950: '#070f26',
+              900: '#0f172a',
+              800: '#1e3a8a',
+              700: '#1d4ed8',
+            },
+            skybrand: {
+              50: '#f0f9ff',
+              100: '#e0f2fe',
+              200: '#bae6fd',
+              400: '#38bdf8',
+              500: '#0ea5e9',
+              600: '#0284c7',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Immediate Theme Bootstrap to Prevent Flash Before Render (Defaults to Light Mode) -->
+  <script>
+    (function () {
+      try {
+        const savedTheme = localStorage.getItem('smallshop_pos_theme_preference') || 'light';
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const shouldUseDark = savedTheme === 'dark' || (savedTheme === 'system' && prefersDark);
+        if (shouldUseDark) {
+          document.documentElement.classList.add('dark');
+        } else {
+          document.documentElement.classList.remove('dark');
+        }
+      } catch (e) {
+        document.documentElement.classList.remove('dark');
+      }
+    })();
+  </script>
+
+  <style>
+    /* Custom scrollbar for clean retail aesthetic (Light & Dark Mode) */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 9999px;
+    }
+    .dark ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #bae6fd;
+      border-radius: 9999px;
+    }
+    .dark ::-webkit-scrollbar-thumb {
+      background: #334155;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #0ea5e9;
+    }
+
+    /* Hide thermal print area on screen */
+    #thermal-receipt-print {
+      display: none;
+    }
+
+    /* Dedicated Print Stylesheet so ONLY the clean receipt prints */
+    @media print {
+      body * {
+        visibility: hidden !important;
+      }
+      #thermal-receipt-print,
+      #thermal-receipt-print * {
+        visibility: visible !important;
+      }
+      #thermal-receipt-print {
+        display: block !important;
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        max-width: 80mm;
+        margin: 0 auto;
+        padding: 12px;
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-family: 'JetBrains Mono', monospace !important;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased selection:bg-sky-200 selection:text-navy-900 transition-colors duration-200 min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-[80] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Floating Tooltip for Long Item Names in Current Receipt Cart -->
+  <div id="cart-item-tooltip" role="tooltip"
+    class="fixed z-[60] hidden pointer-events-none max-w-xs sm:max-w-sm px-3 py-2 rounded-xl bg-navy-900 dark:bg-slate-800 text-white text-xs font-semibold shadow-2xl border border-sky-400/70 leading-snug break-words">
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- CASHIER LOGIN / AUTHENTICATION LOCK SCREEN OVERLAY                    -->
+  <!-- ===================================================================== -->
+  <div id="cashier-lock-overlay" class="fixed inset-0 z-[70] bg-navy-950/90 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border-2 border-sky-400/40 my-auto">
+      <!-- Top Header -->
+      <div class="bg-navy-900 text-white px-6 py-5 border-b-4 border-sky-500">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-sky-400 to-sky-600 flex items-center justify-center shadow-md shadow-sky-500/20">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+              </svg>
+            </div>
+            <div>
+              <h2 class="text-xl font-extrabold tracking-tight text-white">SmallShop <span class="text-sky-400">POS</span></h2>
+              <p class="text-xs text-sky-200 font-medium">Cashier Terminal Authentication</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-300 border border-rose-400/30">
+            LOCKED
+          </span>
+        </div>
+      </div>
+
+      <!-- Body -->
+      <div class="p-6 space-y-5">
+
+        <!-- Status Feedback Banner (Correct / Incorrect / Parse Error) -->
+        <div id="cashier-auth-alert" class="hidden rounded-xl p-3.5 text-xs font-semibold border"></div>
+
+        <!-- STEP 1: Upload cashier_info.txt -->
+        <div id="cashier-step-upload" class="space-y-4">
+          <div class="bg-sky-50 dark:bg-slate-800/80 border border-sky-200 dark:border-slate-700 rounded-2xl p-4 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-navy-900 dark:text-sky-300">Step 1: Upload Cashier File</span>
+              <button id="btn-download-sample-cashier" type="button"
+                class="text-[11px] font-bold text-sky-700 dark:text-sky-400 hover:text-navy-900 dark:hover:text-white underline underline-offset-2 transition">
+                Download Sample .txt
+              </button>
+            </div>
+            <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              All POS functions are locked until you upload a valid <span class="font-mono font-bold text-navy-900 dark:text-sky-200 bg-white dark:bg-slate-900 px-1.5 py-0.5 rounded border border-sky-200 dark:border-slate-700">cashier_info.txt</span> file containing:
+            </p>
+            <div class="bg-white dark:bg-slate-950 rounded-xl p-3 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-700 dark:text-slate-200 space-y-0.5">
+              <div>Store name: <span class="text-slate-400">SmallShop Store</span></div>
+              <div>Employee No.: <span class="text-slate-400">EMP-001</span></div>
+              <div>Last name: <span class="text-slate-400">Dela Cruz</span></div>
+              <div>First name: <span class="text-slate-400">Juan</span></div>
+              <div>Nickname: <span class="text-slate-400">Juan</span></div>
+              <div>Password: <span class="text-slate-400">••••••</span></div>
+            </div>
+          </div>
+
+          <label for="cashier-file-input"
+            class="w-full flex flex-col items-center justify-center gap-2 py-6 px-4 rounded-2xl border-2 border-dashed border-sky-400 bg-sky-50/60 dark:bg-slate-800/60 hover:bg-sky-100/70 dark:hover:bg-slate-800 text-navy-900 dark:text-white cursor-pointer transition group">
+            <div class="w-12 h-12 rounded-2xl bg-sky-500 text-navy-950 flex items-center justify-center shadow-md group-hover:scale-105 transition">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+              </svg>
+            </div>
+            <span class="text-sm font-extrabold text-navy-900 dark:text-white">Select <span class="font-mono text-sky-700 dark:text-sky-400">cashier_info.txt</span></span>
+            <span class="text-xs text-slate-500 dark:text-slate-400">Click to browse and upload cashier credentials</span>
+          </label>
+          <input id="cashier-file-input" type="file" accept=".txt,text/plain" class="hidden" />
+        </div>
+
+        <!-- STEP 2: Confirm Cashier Details & Enter Password -->
+        <div id="cashier-step-verify" class="hidden space-y-4">
+          <div class="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2">
+              <span id="cashier-step-verify-title" class="text-xs font-extrabold uppercase tracking-wider text-navy-900 dark:text-sky-300">Step 2: Confirm Cashier Details</span>
+              <button id="btn-reupload-cashier" type="button"
+                class="text-xs font-bold text-sky-600 dark:text-sky-400 hover:text-navy-900 dark:hover:text-white underline">
+                Change File
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5 text-xs pt-1">
+              <div class="col-span-2 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span class="block text-[10px] font-bold uppercase text-slate-400">Store Name</span>
+                <span id="preview-store-name" class="font-extrabold text-navy-900 dark:text-white text-sm">--</span>
+              </div>
+              <div class="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span class="block text-[10px] font-bold uppercase text-slate-400">Employee No.</span>
+                <span id="preview-emp-no" class="font-mono font-extrabold text-navy-900 dark:text-white text-sm">--</span>
+              </div>
+              <div class="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span class="block text-[10px] font-bold uppercase text-slate-400">Nickname</span>
+                <span id="preview-nickname" class="font-extrabold text-sky-700 dark:text-sky-400 text-sm">--</span>
+              </div>
+              <div class="col-span-2 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span class="block text-[10px] font-bold uppercase text-slate-400">Full Name</span>
+                <span id="preview-fullname" class="font-bold text-navy-900 dark:text-white text-sm">--</span>
+              </div>
+            </div>
+          </div>
+
+          <form id="cashier-password-form" class="space-y-3">
+            <div>
+              <label for="cashier-password-input" class="block text-xs font-extrabold text-navy-900 dark:text-slate-200 mb-1.5">
+                Confirm details above and enter your Password:
+              </label>
+              <div class="relative">
+                <input id="cashier-password-input" type="password" autocomplete="off" required
+                  placeholder="Enter cashier password..."
+                  class="w-full px-4 py-3 pr-11 rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-sm font-mono font-bold text-navy-900 dark:text-white focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 transition" />
+                <button id="btn-toggle-password-vis" type="button" title="Show/Hide Password"
+                  class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-900 dark:hover:text-white p-1">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <button type="submit"
+              class="w-full py-3.5 px-4 rounded-xl font-extrabold text-sm bg-gradient-to-r from-navy-900 to-navy-800 hover:from-navy-800 hover:to-sky-600 text-white shadow-lg shadow-navy-900/25 transition active:scale-[0.99] flex items-center justify-center gap-2">
+              <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 119 0v3.75M3.75 21.75h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H3.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+              </svg>
+              <span>Verify Password & Unlock POS</span>
+            </button>
+          </form>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN POS APPLICATION WRAPPER (Disabled & Inert Until Cashier Unlocks) -->
+  <!-- ===================================================================== -->
+  <div id="pos-app-shell" inert class="transition-opacity duration-300 opacity-40 select-none pointer-events-none flex-1 flex flex-col">
+
+    <!-- Collapsible Sidebar Drawer Backdrop -->
+    <div id="sidebar-backdrop" class="fixed inset-0 z-40 bg-navy-950/50 backdrop-blur-[1px] hidden transition-opacity duration-200"></div>
+
+    <!-- Collapsible Sidebar Drawer (Holds Theme, Currency, Sample Excel, Reset POS) -->
+    <aside id="pos-sidebar-drawer" aria-label="POS Settings & Tools Drawer"
+      class="fixed top-0 left-0 bottom-0 z-50 w-72 sm:w-80 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-2xl border-r-2 border-sky-500/40 transform -translate-x-full transition-transform duration-200 ease-out flex flex-col">
+      <!-- Sidebar Header -->
+      <div class="bg-navy-900 text-white px-5 py-4 border-b-2 border-sky-500 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-400 flex items-center justify-center">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75" />
+            </svg>
+          </div>
+          <div>
+            <h2 class="text-sm font-extrabold tracking-tight text-white">POS Controls</h2>
+            <p class="text-[11px] text-sky-300">Preferences & Data Tools</p>
+          </div>
+        </div>
+        <button id="btn-close-sidebar" type="button" title="Close Sidebar"
+          class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Sidebar Body -->
+      <div class="p-5 flex-1 overflow-y-auto space-y-5">
+        <!-- Appearance / Theme Dropdown -->
+        <div class="space-y-1.5">
+          <label for="theme-select" class="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <svg class="w-4 h-4 text-sky-500" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
+            </svg>
+            <span>Appearance Theme</span>
+          </label>
+          <select id="theme-select"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-navy-900 dark:text-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer transition">
+            <option value="light">Light Mode</option>
+            <option value="dark">Dark Mode</option>
+            <option value="system">System</option>
+          </select>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Automatically saved across sessions.</p>
+        </div>
+
+        <!-- Currency Selector -->
+        <div class="space-y-1.5">
+          <label for="currency-select" class="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <svg class="w-4 h-4 text-sky-500" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>Currency Symbol</span>
+          </label>
+          <select id="currency-select"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-navy-900 dark:text-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer transition">
+            <option value="₱">₱ (PHP - Philippine Peso)</option>
+            <option value="$">$ (USD - US Dollar)</option>
+            <option value="€">€ (EUR - Euro)</option>
+            <option value="£">£ (GBP - British Pound)</option>
+            <option value="¥">¥ (JPY - Japanese Yen)</option>
+            <option value="">None (No Symbol)</option>
+          </select>
+        </div>
+
+        <hr class="border-slate-200 dark:border-slate-800" />
+
+        <!-- Sample Excel Template Button -->
+        <div class="space-y-2">
+          <span class="block text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">Product Template</span>
+          <button id="btn-download-template" type="button"
+            class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-navy-900 dark:text-sky-200 border border-sky-300 dark:border-sky-700 transition active:scale-95">
+            <svg class="w-4 h-4 text-sky-600 dark:text-sky-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+            </svg>
+            <span>Sample Excel</span>
+          </button>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Download a ready-to-edit .xlsx product list format.</p>
+        </div>
+
+        <hr class="border-slate-200 dark:border-slate-800" />
+
+        <!-- Reset POS Button -->
+        <div class="space-y-2">
+          <span class="block text-xs font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">System Maintenance</span>
+          <button id="btn-open-reset-modal" type="button" title="Reset POS Data & Session"
+            class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-extrabold bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white border border-rose-300 dark:border-rose-800 hover:border-rose-600 transition active:scale-95">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
+            <span>Reset POS</span>
+          </button>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Requires cashier password authorization.</p>
+        </div>
+      </div>
+
+      <!-- Sidebar Footer -->
+      <div class="px-5 py-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+        Hover or click the menu icon to toggle this drawer.
+      </div>
+    </aside>
+
+    <!-- Compact Top Navigation / Header Bar -->
+    <header class="bg-navy-900 text-white shadow-lg border-b-4 border-sky-500 sticky top-0 z-30">
+      <div class="max-w-[1600px] mx-auto px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3">
+        <!-- Left Group: Hamburger Button + Brand Identity -->
+        <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Hamburger Button beside Brand Identity (Opens/Closes Sidebar on Hover or Click) -->
+          <button id="btn-sidebar-hamburger" type="button" aria-label="Toggle POS Controls Sidebar" aria-expanded="false"
+            title="Hover or click to open POS Controls (Theme, Currency, Sample Excel, Reset POS)"
+            class="w-10 h-10 rounded-xl bg-navy-800 hover:bg-sky-500/20 text-sky-300 hover:text-white border border-sky-400/30 flex items-center justify-center shrink-0 transition active:scale-95">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+            </svg>
+          </button>
+
+          <!-- Brand Identity -->
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-sky-400 to-sky-600 flex items-center justify-center shadow-md shadow-sky-500/20 shrink-0">
+              <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 21v-7.5a.75.75 0 01.75-.75h3a.75.75 0 01.75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349m-16.5 11.65V9.35m0 0a3.001 3.001 0 003.75-.615A2.993 2.993 0 009.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 002.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 003.75.614m-16.5 0a3.004 3.004 0 01-.621-4.72L4.318 3.44A1.5 1.5 0 015.378 3h13.243a1.5 1.5 0 011.06.44l1.19 1.189a3 3 0 01-.621 4.72m-13.5 8.65h3.75a.75.75 0 00.75-.75V13.5a.75.75 0 00-.75-.75H6.75a.75.75 0 00-.75.75v3.75c0 .415.336.75.75.75z" />
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white truncate">SmallShop <span class="text-sky-400">POS</span></h1>
+                <span class="hidden xl:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/30">
+                  Auto-Saved
+                </span>
+              </div>
+              <p class="hidden md:block text-[11px] text-slate-300 truncate">Fast Retail Checkout & Excel Inventory</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center/Right Compact Controls -->
+        <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <!-- Active Cashier Badge in Header UI -->
+          <div id="header-cashier-badge" class="flex items-center gap-2 bg-navy-800 border border-emerald-400/40 px-2.5 sm:px-3 py-1 rounded-xl shadow-inner">
+            <div class="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+              </svg>
+            </div>
+            <div class="leading-tight hidden sm:block">
+              <div class="flex items-center gap-1.5">
+                <span id="ui-cashier-nickname" class="text-xs font-extrabold text-white">Not Logged In</span>
+                <span id="ui-cashier-empno" class="font-mono text-[10px] font-bold px-1.5 py-0.2 rounded bg-sky-500/25 text-sky-200 border border-sky-400/30">--</span>
+              </div>
+              <div id="ui-cashier-fullname" class="text-[10px] text-slate-300 truncate max-w-[150px]">Upload cashier_info.txt</div>
+            </div>
+            <button id="btn-switch-cashier" type="button" title="Lock Terminal (Re-enter Password to Unlock)"
+              class="px-2 py-1 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-rose-600 text-sky-200 hover:text-white transition">
+              Lock
+            </button>
+          </div>
+
+          <!-- Live Date & Time Display -->
+          <div class="hidden md:flex items-center gap-2 bg-navy-800/90 border border-sky-400/30 px-3 py-1.5 rounded-xl shadow-inner">
+            <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <div class="text-left leading-tight">
+              <div id="live-date" class="text-[10px] font-medium text-sky-200">Loading date...</div>
+              <div id="live-time" class="text-xs font-mono font-bold text-white tracking-wider">00:00:00</div>
+            </div>
+          </div>
+
+          <!-- Import Excel Product List -->
+          <label for="excel-file-input"
+            class="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-500 hover:bg-sky-400 text-navy-950 shadow-md shadow-sky-500/25 cursor-pointer transition active:scale-95">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+            </svg>
+            <span class="hidden sm:inline">Import Excel (.xlsx)</span>
+            <span class="sm:hidden">Import</span>
+          </label>
+          <input id="excel-file-input" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-4 space-y-6 flex-1">
+
+      <!-- Upper Split Grid: Left (Products & Categories) | Right (Receipt View) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+        <!-- LEFT PANEL: Product Catalog & Alphabetical Category Tabs (7 cols on lg, 8 on xl) -->
+        <section class="lg:col-span-7 xl:col-span-8 bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/90 dark:border-slate-800 overflow-hidden flex flex-col">
+
+          <!-- Catalog Top Bar: Search & Source Badge -->
+          <div class="p-4 sm:p-5 bg-gradient-to-r from-sky-50 via-white to-sky-50 dark:from-slate-900 dark:via-slate-800/80 dark:to-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-lg font-bold text-navy-900 dark:text-white">Product Catalog</h2>
+                <span id="product-count-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-navy-900 dark:bg-sky-500 text-white dark:text-navy-950">0 items</span>
+              </div>
+              <p id="catalog-source-label" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Loaded built-in sample products • Upload your .xlsx anytime</p>
+            </div>
+
+            <!-- Search Input -->
+            <div class="relative w-full sm:w-72">
+              <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+              </svg>
+              <input id="search-input" type="text" placeholder="Search item name or item #..."
+                class="w-full pl-10 pr-8 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition" />
+              <button id="clear-search-btn" type="button" title="Clear search"
+                class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white p-0.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Alphabetical Category Tabs -->
+          <div class="px-4 sm:px-5 pt-3 pb-2 bg-slate-50/70 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Categories (A – Z)</span>
+              <span id="active-category-info" class="text-xs font-medium text-sky-700 dark:text-sky-400">Showing All Categories</span>
+            </div>
+            <div id="category-tabs" class="flex items-center gap-2 overflow-x-auto pb-2">
+              <!-- Dynamically populated alphabetical tabs -->
+            </div>
+          </div>
+
+          <!-- Product Grid -->
+          <div class="p-4 sm:p-5 bg-slate-50/40 dark:bg-slate-950/50 min-h-[420px] max-h-[650px] overflow-y-auto">
+            <div id="product-grid" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              <!-- Dynamically populated product cards -->
+            </div>
+
+            <!-- Empty State if search/filter yields 0 items -->
+            <div id="empty-products-state" class="hidden flex-col items-center justify-center py-16 text-center">
+              <div class="w-14 h-14 rounded-2xl bg-sky-100 dark:bg-slate-800 text-sky-600 dark:text-sky-400 flex items-center justify-center mb-3">
+                <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5m6 4.125l2.25 2.25m0 0l2.25 2.25M12 13.875l-2.25-2.25M12 13.875l-2.25 2.25M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
+                </svg>
+              </div>
+              <h3 class="text-base font-bold text-navy-900 dark:text-white">No matching products found</h3>
+              <p class="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-sm">Try clearing your search filter or selecting a different category tab.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT PANEL: Live Receipt View (5 cols on lg, 4 on xl) -->
+        <aside class="lg:col-span-5 xl:col-span-4 bg-white dark:bg-slate-900 rounded-2xl shadow-md border-2 border-navy-900/10 dark:border-slate-800 overflow-hidden flex flex-col lg:sticky lg:top-20">
+
+          <!-- Receipt Header (Navy Blue Banner) -->
+          <div class="bg-navy-900 text-white p-3.5 sm:p-4">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <svg class="w-5 h-5 text-sky-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 14.25l6-6m4.5-3.493V21.75l-3.75-1.5-3.75 1.5-3.75-1.5-3.75 1.5V4.757c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0111.186 0c1.1.128 1.907 1.077 1.907 2.185z" />
+                </svg>
+                <h2 class="text-base sm:text-lg font-extrabold tracking-tight">Current Receipt</h2>
+              </div>
+              <span id="receipt-order-number" title="Format: yyMMdd-hhmmss-0X"
+                class="font-mono text-[11px] sm:text-xs font-extrabold px-2.5 py-1 rounded-lg bg-sky-500 text-navy-950 tracking-tight shrink-0">
+                261203-093415-01
+              </span>
+            </div>
+
+            <div class="mt-2 pt-2 border-t border-slate-700/80 flex items-center justify-between text-xs text-sky-200">
+              <span id="receipt-store-name-display" class="font-bold truncate max-w-[200px]">SmallShop POS Terminal</span>
+              <span id="receipt-datetime" class="font-mono text-white shrink-0">--</span>
+            </div>
+
+            <!-- Cashier Info Strip on Live Receipt -->
+            <div class="mt-1.5 pt-1.5 border-t border-slate-700/60 flex items-center justify-between text-[11px] text-slate-300">
+              <span>Cashier: <strong id="receipt-cashier-display" class="text-sky-300">--</strong></span>
+              <span id="receipt-cashier-empno" class="font-mono text-slate-400">--</span>
+            </div>
+          </div>
+
+          <!-- Receipt Items List -->
+          <div class="p-3.5 flex-1 max-h-[280px] min-h-[160px] overflow-y-auto bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800" id="receipt-items-container">
+            <!-- Populated dynamically -->
+          </div>
+
+          <!-- Empty Cart Placeholder -->
+          <div id="empty-cart-placeholder" class="py-8 px-6 text-center flex flex-col items-center justify-center bg-white dark:bg-slate-900">
+            <div class="w-12 h-12 rounded-full bg-sky-50 dark:bg-slate-800 border border-sky-200 dark:border-slate-700 text-sky-500 flex items-center justify-center mb-2.5">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 00-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 00-16.536-1.84M7.5 14.25L5.106 5.272M6 20.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zm12.75 0a.75.75 0 11-1.5 0 .75.75 0 011.5 0z" />
+              </svg>
+            </div>
+            <p class="text-sm font-bold text-navy-900 dark:text-white">Receipt is empty</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Click any item on the left to add it to this order.</p>
+          </div>
+
+          <!-- Discount Controls & Totals Calculation -->
+          <div class="bg-sky-50/80 dark:bg-slate-800/70 border-t border-sky-200 dark:border-slate-800 p-3.5 space-y-2.5">
+
+            <!-- Single-Selection Discount Checkboxes (PWD, Student, Senior Citizen, Voucher Discount) & Shared % Dropdown -->
+            <div class="bg-white dark:bg-slate-900 rounded-xl border border-sky-200/90 dark:border-slate-700 p-2.5 space-y-2 shadow-2xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">Apply Discount (Select 1)</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <label for="discount-percent-select" class="text-[11px] font-bold text-slate-500 dark:text-slate-400">Rate:</label>
+                  <select id="discount-percent-select" disabled aria-label="Discount Percentage"
+                    class="px-2 py-0.5 rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-slate-800 text-xs font-mono font-extrabold text-navy-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:border-slate-200 dark:disabled:border-slate-800 disabled:text-slate-400 disabled:cursor-not-allowed transition cursor-pointer">
+                    <option value="5">5%</option>
+                    <option value="10">10%</option>
+                    <option value="15">15%</option>
+                    <option value="20" selected>20%</option>
+                    <option value="25">25%</option>
+                    <option value="30">30%</option>
+                    <option value="35">35%</option>
+                    <option value="40">40%</option>
+                    <option value="45">45%</option>
+                    <option value="50">50%</option>
+                    <option value="55">55%</option>
+                    <option value="60">60%</option>
+                    <option value="65">65%</option>
+                    <option value="70">70%</option>
+                    <option value="75">75%</option>
+                    <option value="80">80%</option>
+                    <option value="85">85%</option>
+                    <option value="90">90%</option>
+                    <option value="95">95%</option>
+                    <option value="100">100%</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+                <label for="disc-pwd" class="flex items-center gap-2 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-sky-300 dark:hover:border-sky-600 hover:bg-sky-50/60 dark:hover:bg-slate-800 cursor-pointer select-none transition">
+                  <input id="disc-pwd" type="checkbox" data-discount-type="PWD"
+                    class="discount-type-checkbox w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                  <span class="text-xs font-bold text-navy-900 dark:text-slate-200">PWD</span>
+                </label>
+
+                <label for="disc-student" class="flex items-center gap-2 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-sky-300 dark:hover:border-sky-600 hover:bg-sky-50/60 dark:hover:bg-slate-800 cursor-pointer select-none transition">
+                  <input id="disc-student" type="checkbox" data-discount-type="Student"
+                    class="discount-type-checkbox w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                  <span class="text-xs font-bold text-navy-900 dark:text-slate-200">Student</span>
+                </label>
+
+                <label for="disc-senior" class="flex items-center gap-2 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-sky-300 dark:hover:border-sky-600 hover:bg-sky-50/60 dark:hover:bg-slate-800 cursor-pointer select-none transition">
+                  <input id="disc-senior" type="checkbox" data-discount-type="Senior Citizen"
+                    class="discount-type-checkbox w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                  <span class="text-xs font-bold text-navy-900 dark:text-slate-200">Senior Citizen</span>
+                </label>
+
+                <label for="disc-voucher" class="flex items-center gap-2 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-sky-300 dark:hover:border-sky-600 hover:bg-sky-50/60 dark:hover:bg-slate-800 cursor-pointer select-none transition">
+                  <input id="disc-voucher" type="checkbox" data-discount-type="Voucher Discount"
+                    class="discount-type-checkbox w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                  <span class="text-xs font-bold text-navy-900 dark:text-slate-200">Voucher Discount</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Totals Breakdown & Enlarged Grand Total -->
+            <div class="space-y-1.5 text-sm">
+              <div class="flex justify-between text-slate-600 dark:text-slate-300 text-xs sm:text-sm">
+                <span>Total Items / Qty:</span>
+                <span id="receipt-total-qty" class="font-bold text-navy-900 dark:text-white">0</span>
+              </div>
+              <div class="flex justify-between text-slate-600 dark:text-slate-300 text-xs sm:text-sm">
+                <span>Subtotal:</span>
+                <span id="receipt-subtotal" class="font-mono font-bold text-navy-900 dark:text-white">₱0.00</span>
+              </div>
+              <div id="receipt-discount-row" class="hidden flex justify-between text-emerald-700 dark:text-emerald-400 font-semibold gap-2 text-xs sm:text-sm">
+                <span id="receipt-discount-label" class="truncate">Discount (20%):</span>
+                <span id="receipt-discount-amount" class="font-mono font-bold shrink-0">-₱0.00</span>
+              </div>
+
+              <!-- Prominently Enlarged GRAND TOTAL Box -->
+              <div class="mt-1.5 rounded-2xl bg-navy-900 dark:bg-slate-950 text-white px-4 py-3 shadow-md border-2 border-sky-400/60 flex items-center justify-between gap-2">
+                <div class="leading-tight">
+                  <span class="block text-sm sm:text-base font-black uppercase tracking-wider text-sky-300">GRAND TOTAL</span>
+                  <span class="text-[11px] font-medium text-slate-300">Amount Due</span>
+                </div>
+                <span id="receipt-grand-total" class="text-3xl sm:text-4xl font-black font-mono text-white tracking-tight text-right break-all">₱0.00</span>
+              </div>
+            </div>
+
+            <!-- Required Cash Tendered & Change Calculator -->
+            <div class="grid grid-cols-2 gap-2.5 pt-0.5">
+              <div>
+                <label for="cash-tendered" class="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                  Cash Tendered <span class="text-rose-600">*</span>
+                </label>
+                <input id="cash-tendered" type="number" min="0" step="any" placeholder="Enter cash..."
+                  class="w-full px-3 py-2 rounded-xl border-2 border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-900 text-sm font-mono font-bold text-navy-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500 transition" />
+              </div>
+              <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 flex flex-col justify-center">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Change</span>
+                <span id="cash-change" class="text-sm font-mono font-extrabold text-sky-600 dark:text-sky-400">₱0.00</span>
+              </div>
+            </div>
+
+            <!-- Action Buttons: Clear & Confirm/Print Receipt -->
+            <div class="grid grid-cols-3 gap-2.5 pt-0.5">
+              <button id="btn-clear-cart" type="button"
+                class="col-span-1 py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-700 hover:border-rose-300 transition active:scale-95 flex items-center justify-center gap-1">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                </svg>
+                <span>Clear</span>
+              </button>
+
+              <button id="btn-print-save-order" type="button"
+                class="col-span-2 py-2.5 px-4 rounded-xl font-extrabold text-xs sm:text-sm bg-gradient-to-r from-navy-900 to-navy-800 hover:from-navy-800 hover:to-sky-600 text-white shadow-lg shadow-navy-900/20 transition active:scale-95 flex items-center justify-center gap-2">
+                <svg class="w-5 h-5 text-sky-300" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5zm-3 0h.008v.008H15V10.5z" />
+                </svg>
+                <span>Print & Save Receipt</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- BOTTOM SECTION: Saved Orders (Session Log) & Import Saved Orders Tabs -->
+      <section class="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <!-- Tab Switcher Bar -->
+        <div class="bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 pt-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2" role="tablist" aria-label="Saved Orders Views">
+            <button id="tab-btn-saved-orders" type="button" role="tab" aria-selected="true"
+              class="px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-extrabold transition flex items-center gap-2 border-t-2 border-x bg-navy-900 text-white border-navy-900 shadow-xs">
+              <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z" />
+              </svg>
+              <span>Saved Orders</span>
+              <span id="tab-badge-saved-count" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500 text-navy-950">0</span>
+            </button>
+
+            <button id="tab-btn-import-orders" type="button" role="tab" aria-selected="false"
+              class="px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-extrabold transition flex items-center gap-2 border-t-2 border-x bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-slate-700 hover:text-navy-900 dark:hover:text-white">
+              <svg class="w-4 h-4 text-sky-600 dark:text-sky-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+              </svg>
+              <span>Import Saved Orders</span>
+              <span id="tab-badge-imported-count" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">0</span>
+            </button>
+          </div>
+          <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pb-2 hidden md:inline">
+            Review active session sales or audit & reprint exported Excel sales logs
+          </span>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- TAB PANEL 1: SAVED ORDERS (ACTIVE SESSION LOG)                  -->
+        <!-- =============================================================== -->
+        <div id="panel-saved-orders">
+          <div class="p-4 sm:p-5 bg-gradient-to-r from-navy-900 via-navy-800 to-navy-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h2 class="text-lg font-extrabold tracking-tight">Saved Orders (Session Log)</h2>
+                <span id="saved-orders-count-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-500 text-navy-950">
+                  0 Orders
+                </span>
+                <span id="saved-orders-revenue-badge" class="px-3 py-0.5 rounded-full text-xs font-mono font-bold bg-white/15 text-sky-200 border border-sky-400/30">
+                  Total Sales: ₱0.00
+                </span>
+              </div>
+              <p class="text-xs text-sky-200/90 mt-1">Every printed receipt is automatically recorded and saved in your browser (persists across refreshes) for Excel export.</p>
+            </div>
+
+            <button id="btn-export-orders" type="button"
+              class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-extrabold bg-sky-400 hover:bg-sky-300 text-navy-950 shadow-md shadow-sky-500/20 transition active:scale-95 shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+              </svg>
+              <span>Export Saved Orders to Excel</span>
+            </button>
+          </div>
+
+          <!-- Saved Orders Table -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-sky-50 dark:bg-slate-800 border-b border-sky-200 dark:border-slate-700 text-navy-900 dark:text-sky-200 text-xs font-extrabold uppercase tracking-wider">
+                  <th class="py-3.5 px-4">Order #</th>
+                  <th class="py-3.5 px-4">Date & Time</th>
+                  <th class="py-3.5 px-4">Cashier</th>
+                  <th class="py-3.5 px-4">Items Purchased</th>
+                  <th class="py-3.5 px-4 text-center">Total Qty</th>
+                  <th class="py-3.5 px-4 text-right">Total Amount</th>
+                  <th class="py-3.5 px-4 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="saved-orders-tbody" class="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                <!-- Dynamically populated -->
+              </tbody>
+            </table>
+
+            <!-- Empty Saved Orders Message -->
+            <div id="empty-saved-orders" class="py-10 px-4 text-center text-slate-500 dark:text-slate-400">
+              <p class="text-sm font-semibold text-navy-900 dark:text-white">No saved orders yet.</p>
+              <p class="text-xs mt-1">Click <span class="font-bold text-sky-600 dark:text-sky-400">"Print & Save Receipt"</span> on an active order to record it here.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- TAB PANEL 2: IMPORT SAVED ORDERS                                -->
+        <!-- =============================================================== -->
+        <div id="panel-import-orders" class="hidden">
+          <div class="p-4 sm:p-5 bg-gradient-to-r from-navy-900 via-navy-800 to-navy-900 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h2 class="text-lg font-extrabold tracking-tight">Import Saved Orders (Excel Audit & Reprint)</h2>
+                <span id="imported-orders-count-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-500 text-navy-950">
+                  0 Orders
+                </span>
+                <span id="imported-orders-revenue-badge" class="px-3 py-0.5 rounded-full text-xs font-mono font-bold bg-white/15 text-sky-200 border border-sky-400/30">
+                  Total Sales: ₱0.00
+                </span>
+              </div>
+              <p id="imported-orders-source-label" class="text-xs text-sky-200/90 mt-1">
+                Import a Saved Orders Excel (.xlsx) file previously exported from the [Saved Orders] tab to view total sales, inspect details, reprint receipts, or re-export.
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+              <!-- Import Saved Orders Excel File Button -->
+              <label for="import-saved-orders-input"
+                class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-white hover:bg-sky-50 text-navy-900 shadow-md cursor-pointer transition active:scale-95">
+                <svg class="w-4 h-4 text-sky-600" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                </svg>
+                <span>Import Saved Orders Excel (.xlsx)</span>
+              </label>
+              <input id="import-saved-orders-input" type="file" accept=".xlsx,.xls" class="hidden" />
+
+              <!-- Re-export Imported Orders to Excel -->
+              <button id="btn-reexport-imported-orders" type="button"
+                class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-sky-400 hover:bg-sky-300 text-navy-950 shadow-md shadow-sky-500/20 transition active:scale-95">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
+                <span>Re-export Saved Orders to Excel</span>
+              </button>
+
+              <!-- Optional Clear Imported Preview Button -->
+              <button id="btn-clear-imported-orders" type="button"
+                class="hidden inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-400/40 transition active:scale-95">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+                <span>Clear Imported</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Prominent Error Banner for Incorrect Excel Files -->
+          <div id="import-orders-error-banner" class="hidden mx-4 sm:mx-5 mt-4 rounded-xl p-4 bg-rose-50 dark:bg-rose-950/60 border-2 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 flex items-start gap-3">
+            <svg class="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+            </svg>
+            <div class="flex-1 text-xs sm:text-sm">
+              <p class="font-extrabold text-rose-900 dark:text-rose-200">Excel file is incorrect</p>
+              <p id="import-orders-error-detail" class="mt-0.5 text-rose-700 dark:text-rose-300 font-medium">Please upload a valid Saved Orders Excel file exported from SmallShop POS.</p>
+            </div>
+            <button id="btn-dismiss-import-error" type="button" class="text-rose-500 hover:text-rose-800 dark:hover:text-white p-1 rounded-lg" title="Dismiss error">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Imported Saved Orders Table -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-sky-50 dark:bg-slate-800 border-b border-sky-200 dark:border-slate-700 text-navy-900 dark:text-sky-200 text-xs font-extrabold uppercase tracking-wider">
+                  <th class="py-3.5 px-4">Order #</th>
+                  <th class="py-3.5 px-4">Date & Time</th>
+                  <th class="py-3.5 px-4">Cashier</th>
+                  <th class="py-3.5 px-4">Items Purchased</th>
+                  <th class="py-3.5 px-4 text-center">Total Qty</th>
+                  <th class="py-3.5 px-4 text-right">Total Amount</th>
+                  <th class="py-3.5 px-4 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="imported-orders-tbody" class="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                <!-- Dynamically populated -->
+              </tbody>
+            </table>
+
+            <!-- Empty Imported Orders Message -->
+            <div id="empty-imported-orders" class="py-10 px-4 text-center text-slate-500 dark:text-slate-400">
+              <p class="text-sm font-semibold text-navy-900 dark:text-white">No imported saved orders loaded.</p>
+              <p class="text-xs mt-1">Click <span class="font-bold text-sky-600 dark:text-sky-400">"Import Saved Orders Excel (.xlsx)"</span> above to load an exported Saved Orders workbook.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- POS Footer -->
+    <footer class="mt-8 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 py-4 px-4 sm:px-6 text-center transition-colors">
+      <div class="max-w-[1600px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <span class="font-semibold text-navy-900 dark:text-slate-300">SmallShop POS — Retail Checkout & Inventory System</span>
+        <span class="font-bold text-navy-900 dark:text-sky-400 tracking-wide">Developed by: Zaide A. Mangondato</span>
+      </div>
+    </footer>
+
+    <!-- Order Details Modal (Shared by both Saved Orders & Imported Saved Orders) -->
+    <div id="order-detail-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/60 backdrop-blur-xs p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200 dark:border-slate-700">
+        <div class="bg-navy-900 text-white px-5 py-4 flex items-center justify-between">
+          <div>
+            <h3 id="modal-order-title" class="text-base font-extrabold">Order Details</h3>
+            <p id="modal-order-datetime" class="text-xs text-sky-300 font-mono mt-0.5">--</p>
+          </div>
+          <button id="btn-close-modal" type="button" class="text-slate-300 hover:text-white p-1 rounded-lg">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div id="modal-order-body" class="p-5 max-h-[60vh] overflow-y-auto space-y-3 text-sm">
+          <!-- Populated dynamically -->
+        </div>
+        <div class="bg-slate-50 dark:bg-slate-950 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+          <button id="btn-modal-reprint" type="button"
+            class="px-4 py-2 rounded-xl text-xs font-bold bg-sky-500 hover:bg-sky-400 text-navy-950 transition">
+            Reprint Receipt
+          </button>
+          <button id="btn-modal-done" type="button"
+            class="px-4 py-2 rounded-xl text-xs font-bold bg-navy-900 hover:bg-navy-800 text-white transition">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cashier Password Confirmation Modal for Reset POS -->
+    <div id="reset-pos-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-navy-950/70 backdrop-blur-xs p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border-2 border-rose-500/30">
+        <!-- Modal Header -->
+        <div class="bg-navy-900 text-white px-5 py-4 flex items-center justify-between border-b-2 border-rose-500">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-400 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+              </svg>
+            </div>
+            <div>
+              <h3 class="text-base font-extrabold tracking-tight text-white">Reset POS System</h3>
+              <p class="text-xs text-rose-300 font-medium">Cashier Password Authorization Required</p>
+            </div>
+          </div>
+          <button id="btn-close-reset-modal" type="button" class="text-slate-300 hover:text-white p-1 rounded-lg">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Modal Body -->
+        <div class="p-5 space-y-4">
+          <div class="bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl p-3.5 space-y-1.5">
+            <p class="text-sm font-extrabold text-rose-800 dark:text-rose-200">Are you sure you want to reset the POS?</p>
+            <p class="text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+              This action will permanently clear all <strong>Saved Orders</strong>, <strong>Imported Saved Orders</strong>, the <strong>Current Receipt</strong>, any <strong>Uploaded Excel Product Catalog</strong>, lock the terminal, and reset order sequence numbering back to <span class="font-mono font-bold">-01</span>.
+            </p>
+          </div>
+
+          <!-- Reset Error Feedback Banner -->
+          <div id="reset-password-error" class="hidden rounded-xl p-3 text-xs font-bold bg-rose-100 dark:bg-rose-950 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200"></div>
+
+          <div>
+            <label for="reset-confirm-input" class="block text-xs font-bold text-navy-900 dark:text-slate-200 mb-1.5">
+              Enter the cashier password for <span id="reset-cashier-identity" class="font-mono px-1.5 py-0.5 rounded bg-sky-100 dark:bg-slate-800 text-navy-900 dark:text-sky-300 border border-sky-300 dark:border-slate-700">--</span> to confirm:
+            </label>
+            <div class="relative">
+              <input id="reset-confirm-input" type="password" autocomplete="off" placeholder="Enter cashier password..."
+                class="w-full px-3.5 py-2.5 pr-11 rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 focus:bg-white dark:focus:bg-slate-900 text-sm font-mono font-bold text-navy-900 dark:text-white focus:outline-none focus:border-rose-500 transition" />
+              <button id="btn-toggle-reset-pass-vis" type="button" title="Show/Hide Password"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-900 dark:hover:text-white p-1">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="bg-slate-50 dark:bg-slate-950 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5">
+          <button id="btn-cancel-reset" type="button"
+            class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition">
+            Cancel
+          </button>
+          <button id="btn-confirm-reset" type="button" disabled
+            class="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-rose-600 text-white shadow-md transition disabled:opacity-40 disabled:cursor-not-allowed hover:bg-rose-500 active:scale-95">
+            Verify & Reset POS
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Hidden Thermal Receipt Print Template -->
+  <div id="thermal-receipt-print"></div>
+
+  <script>
+    /**
+     * SmallShop POS — Standalone Single-File Retail Point of Sale Application
+     * Features:
+     * - Locked POS until cashier uploads valid cashier_info.txt, confirms details, and verifies Password
+     * - Quick Lock via header badge ("Lock" button) retains activeCashier credentials & asks only for Password to unlock
+     * - Persistent Light Mode / Dark Mode / System theme selector (defaults to Light Mode)
+     * - Hover/Click collapsible sidebar drawer beside Brand Identity housing Theme, Currency, Sample Excel & Reset POS
+     * - Compact single-row navbar so Grand Total & Receipt controls always remain visible
+     * - Footer credit: "Developed by: Zaide A. Mangondato"
+     */
+
+    // =========================================================================
+    // 1. STATE, STORAGE KEYS & DEFAULT SAMPLE DATA
+    // =========================================================================
+    const STORAGE_KEY = 'smallshop_pos_persistent_state_v2';
+    const THEME_STORAGE_KEY = 'smallshop_pos_theme_preference';
+    const DEFAULT_SOURCE_LABEL = 'Loaded built-in sample products • Upload your .xlsx anytime';
+    const DISCOUNT_TYPES = ['PWD', 'Student', 'Senior Citizen', 'Voucher Discount'];
+
+    // Curated UI-fitting color themes (harmonized with navy-900, sky-500, and slate-50/900 POS UI)
+    const CATEGORY_COLOR_PALETTE = [
+      {
+        name: 'sky',
+        idle: 'bg-sky-50 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200 border-sky-200 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900/60 hover:border-sky-400',
+        idleBadge: 'bg-sky-200/80 dark:bg-sky-900 text-sky-900 dark:text-sky-200',
+        active: 'bg-sky-600 text-white border-sky-700 shadow-sm ring-2 ring-sky-400/40',
+        activeBadge: 'bg-white text-sky-900',
+      },
+      {
+        name: 'indigo',
+        idle: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-900 dark:text-indigo-200 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 hover:border-indigo-400',
+        idleBadge: 'bg-indigo-200/80 dark:bg-indigo-900 text-indigo-900 dark:text-indigo-200',
+        active: 'bg-indigo-600 text-white border-indigo-700 shadow-sm ring-2 ring-indigo-400/40',
+        activeBadge: 'bg-white text-indigo-900',
+      },
+      {
+        name: 'teal',
+        idle: 'bg-teal-50 dark:bg-teal-950/60 text-teal-900 dark:text-teal-200 border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/60 hover:border-teal-400',
+        idleBadge: 'bg-teal-200/80 dark:bg-teal-900 text-teal-900 dark:text-teal-200',
+        active: 'bg-teal-600 text-white border-teal-700 shadow-sm ring-2 ring-teal-400/40',
+        activeBadge: 'bg-white text-teal-900',
+      },
+      {
+        name: 'blue',
+        idle: 'bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 hover:border-blue-400',
+        idleBadge: 'bg-blue-200/80 dark:bg-blue-900 text-blue-900 dark:text-blue-200',
+        active: 'bg-blue-700 text-white border-blue-800 shadow-sm ring-2 ring-blue-400/40',
+        activeBadge: 'bg-white text-blue-900',
+      },
+      {
+        name: 'emerald',
+        idle: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 hover:border-emerald-400',
+        idleBadge: 'bg-emerald-200/80 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-200',
+        active: 'bg-emerald-600 text-white border-emerald-700 shadow-sm ring-2 ring-emerald-400/40',
+        activeBadge: 'bg-white text-emerald-900',
+      },
+      {
+        name: 'cyan',
+        idle: 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-900 dark:text-cyan-200 border-cyan-200 dark:border-cyan-800 hover:bg-cyan-100 dark:hover:bg-cyan-900/60 hover:border-cyan-400',
+        idleBadge: 'bg-cyan-200/80 dark:bg-cyan-900 text-cyan-900 dark:text-cyan-200',
+        active: 'bg-cyan-600 text-white border-cyan-700 shadow-sm ring-2 ring-cyan-400/40',
+        activeBadge: 'bg-white text-cyan-900',
+      },
+      {
+        name: 'violet',
+        idle: 'bg-violet-50 dark:bg-violet-950/60 text-violet-900 dark:text-violet-200 border-violet-200 dark:border-violet-800 hover:bg-violet-100 dark:hover:bg-violet-900/60 hover:border-violet-400',
+        idleBadge: 'bg-violet-200/80 dark:bg-violet-900 text-violet-900 dark:text-violet-200',
+        active: 'bg-violet-600 text-white border-violet-700 shadow-sm ring-2 ring-violet-400/40',
+        activeBadge: 'bg-white text-violet-900',
+      },
+      {
+        name: 'amber',
+        idle: 'bg-amber-50 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/60 hover:border-amber-400',
+        idleBadge: 'bg-amber-200/80 dark:bg-amber-900 text-amber-950 dark:text-amber-200',
+        active: 'bg-amber-600 text-white border-amber-700 shadow-sm ring-2 ring-amber-400/40',
+        activeBadge: 'bg-white text-amber-950',
+      },
+      {
+        name: 'navy',
+        idle: 'bg-slate-100 dark:bg-slate-800 text-navy-900 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-200/80 dark:hover:bg-slate-700 hover:border-navy-800',
+        idleBadge: 'bg-slate-200 dark:bg-slate-700 text-navy-900 dark:text-slate-200',
+        active: 'bg-navy-900 dark:bg-sky-500 text-white dark:text-navy-950 border-navy-950 dark:border-sky-400 shadow-sm ring-2 ring-sky-400/50',
+        activeBadge: 'bg-sky-400 dark:bg-navy-900 text-navy-950 dark:text-white',
+      },
+    ];
+
+    const DEFAULT_PRODUCTS = [
+      { itemNo: 'BEV-001', name: 'Bottled Mineral Water 500ml', unit: 'bottle', price: 15.00, category: 'Beverages' },
+      { itemNo: 'BEV-002', name: 'Iced Coffee Can 240ml', unit: 'can', price: 38.00, category: 'Beverages' },
+      { itemNo: 'BEV-003', name: 'Fresh Orange Juice 1L', unit: 'pack', price: 85.00, category: 'Beverages' },
+      { itemNo: 'GRO-101', name: 'Premium Jasmine Rice', unit: 'kg', price: 56.00, category: 'Groceries' },
+      { itemNo: 'GRO-102', name: 'Refined White Sugar', unit: 'kg', price: 78.00, category: 'Groceries' },
+      { itemNo: 'GRO-103', name: 'Cooking Oil Pouch 500ml', unit: 'pack', price: 52.00, category: 'Groceries' },
+      { itemNo: 'GRO-104', name: 'Farm Fresh Eggs (Tray of 12)', unit: 'tray', price: 110.00, category: 'Groceries' },
+      { itemNo: 'HRD-201', name: 'Electrical Copper Wire #12', unit: 'meter', price: 34.50, category: 'Hardware' },
+      { itemNo: 'HRD-202', name: 'PVC Water Pipe 1/2 inch', unit: 'meter', price: 42.00, category: 'Hardware' },
+      { itemNo: 'HRD-203', name: 'Common Wire Nails 2"', unit: 'kg', price: 75.00, category: 'Hardware' },
+      { itemNo: 'HRD-204', name: 'Heavy Duty Claw Hammer', unit: 'pcs', price: 245.00, category: 'Hardware' },
+      { itemNo: 'SCH-301', name: 'Spiral Composition Notebook', unit: 'pcs', price: 28.00, category: 'School Supplies' },
+      { itemNo: 'SCH-302', name: 'Gel Ink Ballpen (Black)', unit: 'pcs', price: 18.00, category: 'School Supplies' },
+      { itemNo: 'SCH-303', name: 'A4 Bond Paper (500 Sheets)', unit: 'ream', price: 215.00, category: 'School Supplies' },
+      { itemNo: 'SNK-401', name: 'Salted Potato Chips 100g', unit: 'pack', price: 45.00, category: 'Snacks' },
+      { itemNo: 'SNK-402', name: 'Chocolate Wafer Biscuits', unit: 'pack', price: 32.00, category: 'Snacks' },
+    ];
+
+    const state = {
+      products: DEFAULT_PRODUCTS.map((p) => ({ ...p })),
+      catalogSourceLabel: DEFAULT_SOURCE_LABEL,
+      selectedCategory: 'ALL',
+      categoryColorMap: {},
+      searchQuery: '',
+      cart: [],
+      selectedDiscounts: [],
+      discountPercent: 20,
+      cashTendered: '',
+      savedOrders: [],
+      importedOrders: [],
+      importedFileName: '',
+      activeOrdersTab: 'saved',
+      orderSequence: 1,
+      currency: '₱',
+      theme: 'light', // 'light' | 'dark' | 'system' (Defaults to 'light')
+      modalOrderId: null,
+      modalOrderSource: 'saved',
+      pendingCashier: null,
+      activeCashier: null,
+      isLocked: true,
+    };
+
+    function isPosUnlocked() {
+      return Boolean(state.activeCashier && !state.isLocked);
+    }
+
+    // =========================================================================
+    // 1A. THEME MANAGEMENT (LIGHT / DARK / SYSTEM WITH PERSISTENCE)
+    // =========================================================================
+    function getSavedThemePreference() {
+      try {
+        const stored = localStorage.getItem(THEME_STORAGE_KEY);
+        if (stored === 'light' || stored === 'dark' || stored === 'system') {
+          return stored;
+        }
+      } catch (e) {
+        console.warn('Unable to read theme preference:', e);
+      }
+      return 'light'; // Default to Light Mode
+    }
+
+    function applyTheme(themeOption, persist = true) {
+      const normalized = ['light', 'dark', 'system'].includes(themeOption) ? themeOption : 'light';
+      state.theme = normalized;
+
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const shouldUseDark = normalized === 'dark' || (normalized === 'system' && prefersDark);
+
+      if (shouldUseDark) {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+
+      const themeSelectEl = document.getElementById('theme-select');
+      if (themeSelectEl && themeSelectEl.value !== normalized) {
+        themeSelectEl.value = normalized;
+      }
+
+      if (persist) {
+        try {
+          localStorage.setItem(THEME_STORAGE_KEY, normalized);
+        } catch (e) {
+          console.warn('Unable to save theme preference:', e);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 1B. COLLAPSIBLE SIDEBAR DRAWER (HOVER & CLICK)
+    // =========================================================================
+    let sidebarPinned = false;
+    let sidebarHoverTimeout = null;
+
+    function openSidebarDrawer(pin = false) {
+      if (!isPosUnlocked()) return;
+      clearTimeout(sidebarHoverTimeout);
+      if (pin) sidebarPinned = true;
+
+      const drawer = document.getElementById('pos-sidebar-drawer');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const hamburgerBtn = document.getElementById('btn-sidebar-hamburger');
+
+      if (drawer) drawer.classList.remove('-translate-x-full');
+      if (backdrop) {
+        backdrop.classList.remove('hidden');
+      }
+      if (hamburgerBtn) hamburgerBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    function closeSidebarDrawer(force = false) {
+      clearTimeout(sidebarHoverTimeout);
+      if (!force && sidebarPinned) return;
+      sidebarPinned = false;
+
+      const drawer = document.getElementById('pos-sidebar-drawer');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const hamburgerBtn = document.getElementById('btn-sidebar-hamburger');
+
+      if (drawer) drawer.classList.add('-translate-x-full');
+      if (backdrop) {
+        backdrop.classList.add('hidden');
+      }
+      if (hamburgerBtn) hamburgerBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function scheduleSidebarHoverClose() {
+      if (sidebarPinned) return;
+      clearTimeout(sidebarHoverTimeout);
+      sidebarHoverTimeout = setTimeout(() => {
+        closeSidebarDrawer(false);
+      }, 220);
+    }
+
+    // =========================================================================
+    // 1C. CASHIER AUTHENTICATION, FILE PARSING & LOCK/UNLOCK CONTROL
+    // =========================================================================
+    function downloadSampleCashierTxt() {
+      const content = [
+        'Store name: SmallShop Store',
+        'Employee No.: EMP-001',
+        'Last name: Dela Cruz',
+        'First name: Juan',
+        'Nickname: Juan',
+        'Password: 1234',
+      ].join('\r\n');
+
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'cashier_info.txt';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Downloaded sample cashier_info.txt!', 'success');
+    }
+
+    function parseCashierTxtContent(rawText) {
+      const lines = rawText.split(/\r?\n/);
+      const parsed = {
+        storeName: '',
+        employeeNo: '',
+        lastName: '',
+        firstName: '',
+        nickname: '',
+        password: '',
+      };
+
+      lines.forEach((line) => {
+        const colonIdx = line.indexOf(':');
+        if (colonIdx === -1) return;
+        const rawKey = line.slice(0, colonIdx).trim().toLowerCase().replace(/\./g, '');
+        const val = line.slice(colonIdx + 1).trim();
+
+        if (rawKey === 'store name' || rawKey === 'storename' || rawKey === 'store' || rawKey === 'shop name') {
+          parsed.storeName = val;
+        } else if (rawKey === 'employee no' || rawKey === 'emp no' || rawKey === 'employee number' || rawKey === 'id') {
+          parsed.employeeNo = val;
+        } else if (rawKey === 'last name' || rawKey === 'lastname' || rawKey === 'surname') {
+          parsed.lastName = val;
+        } else if (rawKey === 'first name' || rawKey === 'firstname' || rawKey === 'given name') {
+          parsed.firstName = val;
+        } else if (rawKey === 'nickname' || rawKey === 'nick name' || rawKey === 'alias') {
+          parsed.nickname = val;
+        } else if (rawKey === 'password' || rawKey === 'pass' || rawKey === 'pin') {
+          parsed.password = val;
+        }
+      });
+
+      return parsed;
+    }
+
+    function showCashierAuthAlert(message, type = 'error') {
+      const alertBox = document.getElementById('cashier-auth-alert');
+      if (!alertBox) return;
+
+      const styles = {
+        error: 'bg-rose-50 dark:bg-rose-950/70 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200',
+        success: 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200',
+        info: 'bg-sky-50 dark:bg-sky-950/70 border-sky-300 dark:border-sky-800 text-navy-900 dark:text-sky-200',
+      };
+
+      alertBox.className = `rounded-xl p-3.5 text-xs font-semibold border ${styles[type] || styles.info}`;
+      alertBox.textContent = message;
+      alertBox.classList.remove('hidden');
+    }
+
+    function hideCashierAuthAlert() {
+      const alertBox = document.getElementById('cashier-auth-alert');
+      if (alertBox) {
+        alertBox.classList.add('hidden');
+        alertBox.textContent = '';
+      }
+    }
+
+    function showCashierPasswordStep(cashierDetails, alertMsg = '', alertType = 'info', titleText = 'Step 2: Confirm Cashier Details') {
+      document.getElementById('preview-store-name').textContent = cashierDetails.storeName || 'SMALLSHOP POS';
+      document.getElementById('preview-emp-no').textContent = cashierDetails.employeeNo;
+      document.getElementById('preview-nickname').textContent = cashierDetails.nickname;
+      document.getElementById('preview-fullname').textContent = `${cashierDetails.firstName} ${cashierDetails.lastName}`;
+      document.getElementById('cashier-step-verify-title').textContent = titleText;
+
+      document.getElementById('cashier-step-upload').classList.add('hidden');
+      document.getElementById('cashier-step-verify').classList.remove('hidden');
+
+      if (alertMsg) {
+        showCashierAuthAlert(alertMsg, alertType);
+      } else {
+        hideCashierAuthAlert();
+      }
+
+      const passInput = document.getElementById('cashier-password-input');
+      passInput.value = '';
+      passInput.type = 'password';
+      setTimeout(() => passInput.focus(), 50);
+    }
+
+    function resetCashierUploadStep(alertMsg = '', alertType = 'error') {
+      state.pendingCashier = null;
+      state.activeCashier = null;
+      state.isLocked = true;
+      closeSidebarDrawer(true);
+      saveStateToStorage();
+
+      const fileInput = document.getElementById('cashier-file-input');
+      const passInput = document.getElementById('cashier-password-input');
+      const stepUpload = document.getElementById('cashier-step-upload');
+      const stepVerify = document.getElementById('cashier-step-verify');
+
+      if (fileInput) fileInput.value = '';
+      if (passInput) {
+        passInput.value = '';
+        passInput.type = 'password';
+      }
+      if (stepVerify) stepVerify.classList.add('hidden');
+      if (stepUpload) stepUpload.classList.remove('hidden');
+
+      if (alertMsg) {
+        showCashierAuthAlert(alertMsg, alertType);
+      } else {
+        hideCashierAuthAlert();
+      }
+    }
+
+    function handleCashierTxtUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      if (file.name.trim().toLowerCase() !== 'cashier_info.txt') {
+        resetCashierUploadStep(
+          `Invalid file "${file.name}". Please upload the exact file named "cashier_info.txt".`,
+          'error'
+        );
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        const text = String(e.target.result || '');
+        const details = parseCashierTxtContent(text);
+
+        if (
+          !details.storeName ||
+          !details.employeeNo ||
+          !details.lastName ||
+          !details.firstName ||
+          !details.nickname ||
+          !details.password
+        ) {
+          resetCashierUploadStep(
+            'Incomplete cashier_info.txt! Ensure all 6 fields (Store name, Employee No., Last name, First name, Nickname, Password) are filled in.',
+            'error'
+          );
+          return;
+        }
+
+        state.pendingCashier = details;
+        showCashierPasswordStep(
+          details,
+          'File verified! Please confirm the cashier details below and enter your Password.',
+          'info',
+          'Step 2: Confirm Cashier Details'
+        );
+      };
+
+      reader.onerror = function () {
+        resetCashierUploadStep('Error reading cashier_info.txt. Please re-upload the file.', 'error');
+      };
+
+      reader.readAsText(file);
+    }
+
+    function handleCashierPasswordSubmit(event) {
+      event.preventDefault();
+
+      const targetCashier = state.pendingCashier || state.activeCashier;
+
+      if (!targetCashier) {
+        resetCashierUploadStep('Please upload cashier_info.txt first.', 'error');
+        return;
+      }
+
+      const enteredPassword = document.getElementById('cashier-password-input').value;
+
+      if (enteredPassword === targetCashier.password) {
+        const wasReunlocking = Boolean(!state.pendingCashier && state.activeCashier);
+
+        state.activeCashier = {
+          storeName: targetCashier.storeName || 'SMALLSHOP POS',
+          employeeNo: targetCashier.employeeNo,
+          lastName: targetCashier.lastName,
+          firstName: targetCashier.firstName,
+          nickname: targetCashier.nickname,
+          password: targetCashier.password,
+        };
+        state.pendingCashier = null;
+        state.isLocked = false;
+
+        saveStateToStorage();
+        applyCashierLockState();
+        showToast(
+          wasReunlocking
+            ? `Terminal unlocked! Welcome back, ${state.activeCashier.nickname}.`
+            : `Password correct! Welcome, ${state.activeCashier.nickname} (${state.activeCashier.employeeNo}). POS Unlocked.`,
+          'success'
+        );
+      } else {
+        if (!state.pendingCashier && state.activeCashier) {
+          showToast('Incorrect password! Please try again.', 'error');
+          showCashierAuthAlert(
+            'Incorrect Password! Please enter the correct password to unlock the terminal, or click "Change File" to switch cashiers.',
+            'error'
+          );
+          const passInput = document.getElementById('cashier-password-input');
+          passInput.value = '';
+          passInput.focus();
+        } else {
+          showToast('Incorrect password! Please re-upload cashier_info.txt and try again.', 'error');
+          resetCashierUploadStep(
+            'Incorrect Password! For security, please re-upload cashier_info.txt and verify your details again.',
+            'error'
+          );
+        }
+      }
+    }
+
+    function lockPosTerminal() {
+      closeSidebarDrawer(true);
+      if (!state.activeCashier) {
+        resetCashierUploadStep('Terminal locked. Upload cashier_info.txt to unlock POS.', 'info');
+        applyCashierLockState();
+        return;
+      }
+
+      state.isLocked = true;
+      state.pendingCashier = null;
+      saveStateToStorage();
+
+      applyCashierLockState();
+      showCashierPasswordStep(
+        state.activeCashier,
+        `Terminal locked for ${state.activeCashier.nickname} (${state.activeCashier.employeeNo}). Enter your password to unlock.`,
+        'info',
+        'Terminal Locked — Verify Password'
+      );
+      showToast('Terminal locked. Enter your password to unlock.', 'info');
+    }
+
+    function applyCashierLockState() {
+      const overlay = document.getElementById('cashier-lock-overlay');
+      const appShell = document.getElementById('pos-app-shell');
+
+      const uiNickname = document.getElementById('ui-cashier-nickname');
+      const uiEmpNo = document.getElementById('ui-cashier-empno');
+      const uiFullname = document.getElementById('ui-cashier-fullname');
+      const receiptStoreNameDisplay = document.getElementById('receipt-store-name-display');
+      const receiptCashierDisplay = document.getElementById('receipt-cashier-display');
+      const receiptCashierEmpNo = document.getElementById('receipt-cashier-empno');
+
+      if (state.activeCashier && !state.isLocked) {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+
+        appShell.removeAttribute('inert');
+        appShell.classList.remove('opacity-40', 'select-none', 'pointer-events-none');
+
+        const { storeName, employeeNo, firstName, lastName, nickname } = state.activeCashier;
+        const fullName = `${firstName} ${lastName}`;
+        const activeStoreName = storeName || 'SmallShop POS Terminal';
+
+        uiNickname.textContent = nickname;
+        uiEmpNo.textContent = employeeNo;
+        uiFullname.textContent = fullName;
+        uiFullname.title = `${activeStoreName} • ${fullName} (${nickname}) — ${employeeNo}`;
+
+        if (receiptStoreNameDisplay) receiptStoreNameDisplay.textContent = activeStoreName;
+        receiptCashierDisplay.textContent = `${nickname} (${fullName})`;
+        receiptCashierEmpNo.textContent = employeeNo;
+      } else {
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+
+        appShell.setAttribute('inert', '');
+        appShell.classList.add('opacity-40', 'select-none', 'pointer-events-none');
+
+        if (state.activeCashier) {
+          const { storeName, employeeNo, firstName, lastName, nickname } = state.activeCashier;
+          const fullName = `${firstName} ${lastName}`;
+          const activeStoreName = storeName || 'SmallShop POS Terminal';
+          uiNickname.textContent = nickname;
+          uiEmpNo.textContent = employeeNo;
+          uiFullname.textContent = `${fullName} (Locked)`;
+          if (receiptStoreNameDisplay) receiptStoreNameDisplay.textContent = activeStoreName;
+          receiptCashierDisplay.textContent = `${nickname} (${fullName})`;
+          receiptCashierEmpNo.textContent = employeeNo;
+
+          showCashierPasswordStep(
+            state.activeCashier,
+            `Terminal locked for ${nickname} (${employeeNo}). Enter your password to unlock.`,
+            'info',
+            'Terminal Locked — Verify Password'
+          );
+        } else {
+          uiNickname.textContent = 'Not Logged In';
+          uiEmpNo.textContent = '--';
+          uiFullname.textContent = 'Upload cashier_info.txt';
+          if (receiptStoreNameDisplay) receiptStoreNameDisplay.textContent = 'SmallShop POS Terminal';
+          receiptCashierDisplay.textContent = '--';
+          receiptCashierEmpNo.textContent = '--';
+        }
+      }
+    }
+
+    // =========================================================================
+    // 1D. PERSISTENCE HELPERS (localStorage Save, Restore & Cashier-Password Reset)
+    // =========================================================================
+    function saveStateToStorage() {
+      try {
+        const payload = {
+          products: state.products,
+          catalogSourceLabel: state.catalogSourceLabel,
+          selectedCategory: state.selectedCategory,
+          categoryColorMap: state.categoryColorMap,
+          searchQuery: state.searchQuery,
+          cart: state.cart,
+          selectedDiscounts: state.selectedDiscounts,
+          discountPercent: state.discountPercent,
+          cashTendered: state.cashTendered,
+          savedOrders: state.savedOrders,
+          importedOrders: state.importedOrders,
+          importedFileName: state.importedFileName,
+          activeOrdersTab: state.activeOrdersTab,
+          orderSequence: state.orderSequence,
+          currency: state.currency,
+          activeCashier: state.activeCashier,
+          isLocked: state.isLocked,
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } catch (err) {
+        console.warn('Unable to save POS state to localStorage:', err);
+      }
+    }
+
+    function loadStateFromStorage() {
+      state.theme = getSavedThemePreference();
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return;
+
+        if (Array.isArray(parsed.products) && parsed.products.length > 0) {
+          state.products = parsed.products;
+        }
+        if (typeof parsed.catalogSourceLabel === 'string' && parsed.catalogSourceLabel.trim()) {
+          state.catalogSourceLabel = parsed.catalogSourceLabel;
+        }
+        if (typeof parsed.selectedCategory === 'string') {
+          state.selectedCategory = parsed.selectedCategory;
+        }
+        if (parsed.categoryColorMap && typeof parsed.categoryColorMap === 'object') {
+          state.categoryColorMap = parsed.categoryColorMap;
+        }
+        if (typeof parsed.searchQuery === 'string') {
+          state.searchQuery = parsed.searchQuery;
+        }
+        if (Array.isArray(parsed.cart)) {
+          state.cart = parsed.cart;
+        }
+        if (Array.isArray(parsed.selectedDiscounts)) {
+          const validDiscounts = parsed.selectedDiscounts.filter((d) => DISCOUNT_TYPES.includes(d));
+          state.selectedDiscounts = validDiscounts.length > 0 ? [validDiscounts[0]] : [];
+        } else if (parsed.discountEnabled === true) {
+          state.selectedDiscounts = ['PWD'];
+        }
+        if (typeof parsed.discountPercent === 'number' && parsed.discountPercent >= 5 && parsed.discountPercent <= 100) {
+          state.discountPercent = parsed.discountPercent;
+        }
+        if (parsed.cashTendered !== undefined && parsed.cashTendered !== null) {
+          state.cashTendered = String(parsed.cashTendered);
+        }
+        if (Array.isArray(parsed.savedOrders)) {
+          state.savedOrders = parsed.savedOrders;
+        }
+        if (Array.isArray(parsed.importedOrders)) {
+          state.importedOrders = parsed.importedOrders;
+        }
+        if (typeof parsed.importedFileName === 'string') {
+          state.importedFileName = parsed.importedFileName;
+        }
+        if (parsed.activeOrdersTab === 'saved' || parsed.activeOrdersTab === 'import') {
+          state.activeOrdersTab = parsed.activeOrdersTab;
+        }
+        if (typeof parsed.orderSequence === 'number' && parsed.orderSequence >= 1) {
+          state.orderSequence = parsed.orderSequence;
+        } else if (state.savedOrders.length > 0) {
+          state.orderSequence = state.savedOrders.length + 1;
+        }
+        if (typeof parsed.currency === 'string') {
+          state.currency = parsed.currency;
+        }
+        if (
+          parsed.activeCashier &&
+          typeof parsed.activeCashier === 'object' &&
+          parsed.activeCashier.employeeNo &&
+          parsed.activeCashier.nickname &&
+          parsed.activeCashier.password
+        ) {
+          state.activeCashier = parsed.activeCashier;
+          state.isLocked = Boolean(parsed.isLocked);
+        } else {
+          state.activeCashier = null;
+          state.isLocked = true;
+        }
+      } catch (err) {
+        console.warn('Unable to restore POS state from localStorage:', err);
+      }
+    }
+
+    function syncDiscountControlsDOM() {
+      const checkboxes = document.querySelectorAll('.discount-type-checkbox');
+      const discountSelect = document.getElementById('discount-percent-select');
+
+      checkboxes.forEach((cb) => {
+        const dtype = cb.getAttribute('data-discount-type');
+        const isChecked = state.selectedDiscounts.includes(dtype);
+        cb.checked = isChecked;
+        const label = cb.closest('label');
+        if (label) {
+          if (isChecked) {
+            label.classList.add('bg-sky-50', 'dark:bg-sky-950/60', 'border-sky-400', 'dark:border-sky-600');
+            label.classList.remove('border-slate-200', 'dark:border-slate-700');
+          } else {
+            label.classList.remove('bg-sky-50', 'dark:bg-sky-950/60', 'border-sky-400', 'dark:border-sky-600');
+            label.classList.add('border-slate-200', 'dark:border-slate-700');
+          }
+        }
+      });
+
+      const hasAnyDiscount = state.selectedDiscounts.length > 0;
+      if (discountSelect) {
+        discountSelect.value = String(state.discountPercent);
+        discountSelect.disabled = !hasAnyDiscount;
+      }
+    }
+
+    function showResetPasswordError(msg) {
+      const errBox = document.getElementById('reset-password-error');
+      if (!errBox) return;
+      errBox.textContent = msg;
+      errBox.classList.remove('hidden');
+    }
+
+    function hideResetPasswordError() {
+      const errBox = document.getElementById('reset-password-error');
+      if (!errBox) return;
+      errBox.textContent = '';
+      errBox.classList.add('hidden');
+    }
+
+    function openResetModal() {
+      if (!isPosUnlocked()) return;
+      closeSidebarDrawer(true);
+
+      const modal = document.getElementById('reset-pos-modal');
+      const input = document.getElementById('reset-confirm-input');
+      const confirmBtn = document.getElementById('btn-confirm-reset');
+      const identityEl = document.getElementById('reset-cashier-identity');
+
+      identityEl.textContent = `${state.activeCashier.nickname} (${state.activeCashier.employeeNo})`;
+      input.value = '';
+      input.type = 'password';
+      confirmBtn.disabled = true;
+      hideResetPasswordError();
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      setTimeout(() => input.focus(), 50);
+    }
+
+    function closeResetModal() {
+      const modal = document.getElementById('reset-pos-modal');
+      const input = document.getElementById('reset-confirm-input');
+      const confirmBtn = document.getElementById('btn-confirm-reset');
+
+      input.value = '';
+      input.type = 'password';
+      confirmBtn.disabled = true;
+      hideResetPasswordError();
+
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function verifyAndExecutePosReset() {
+      if (!state.activeCashier) {
+        closeResetModal();
+        return;
+      }
+
+      const input = document.getElementById('reset-confirm-input');
+      const enteredPassword = input.value;
+
+      if (!enteredPassword) {
+        showResetPasswordError('Please enter your cashier password to confirm POS reset.');
+        input.focus();
+        return;
+      }
+
+      if (enteredPassword !== state.activeCashier.password) {
+        showResetPasswordError('Incorrect cashier password. POS reset denied.');
+        showToast('Incorrect cashier password! Reset cancelled.', 'error');
+        input.value = '';
+        document.getElementById('btn-confirm-reset').disabled = true;
+        input.focus();
+        return;
+      }
+
+      executePosReset();
+    }
+
+    function executePosReset() {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch (err) {
+        console.warn('Could not remove storage item:', err);
+      }
+
+      // Restore all state fields back to clean initial defaults & re-lock terminal
+      state.products = DEFAULT_PRODUCTS.map((p) => ({ ...p }));
+      state.catalogSourceLabel = DEFAULT_SOURCE_LABEL;
+      state.selectedCategory = 'ALL';
+      state.categoryColorMap = {};
+      state.searchQuery = '';
+      state.cart = [];
+      state.selectedDiscounts = [];
+      state.discountPercent = 20;
+      state.cashTendered = '';
+      state.savedOrders = [];
+      state.importedOrders = [];
+      state.importedFileName = '';
+      state.activeOrdersTab = 'saved';
+      state.orderSequence = 1;
+      state.currency = '₱';
+      state.modalOrderId = null;
+      state.modalOrderSource = 'saved';
+      state.activeCashier = null;
+      state.pendingCashier = null;
+      state.isLocked = true;
+
+      // Sync DOM controls
+      document.getElementById('currency-select').value = state.currency;
+      document.getElementById('catalog-source-label').textContent = state.catalogSourceLabel;
+      document.getElementById('search-input').value = '';
+      document.getElementById('clear-search-btn').classList.add('hidden');
+      document.getElementById('cash-tendered').value = '';
+      hideImportOrdersError();
+      syncDiscountControlsDOM();
+      hideCartItemTooltip();
+
+      assignRandomizedCategoryColors(true);
+      saveStateToStorage();
+      renderCategories();
+      renderProducts();
+      renderReceipt();
+      renderSavedOrders();
+      renderImportedOrders();
+      switchOrdersTab('saved');
+      closeResetModal();
+
+      resetCashierUploadStep();
+      applyCashierLockState();
+
+      showToast('Cashier password verified. POS reset and terminal locked.', 'success');
+    }
+
+    // =========================================================================
+    // 2. UTILITY FUNCTIONS (Formatting, Date/Time, Order Code, Toast & Tooltip)
+    // =========================================================================
+    function formatMoney(amount) {
+      const num = Number(amount) || 0;
+      const formatted = num.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      return state.currency ? `${state.currency}${formatted}` : formatted;
+    }
+
+    function getFormattedDateTime(dateObj = new Date()) {
+      const dateStr = dateObj.toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+      });
+      const timeStr = dateObj.toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      });
+      return {
+        dateStr,
+        timeStr,
+        full: `${dateStr} | ${timeStr}`,
+      };
+    }
+
+    function getCurrentOrderCode(dateObj = new Date()) {
+      const yy = String(dateObj.getFullYear()).slice(-2);
+      const MM = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const dd = String(dateObj.getDate()).padStart(2, '0');
+      const hh = String(dateObj.getHours()).padStart(2, '0');
+      const mm = String(dateObj.getMinutes()).padStart(2, '0');
+      const ss = String(dateObj.getSeconds()).padStart(2, '0');
+      return `${yy}${MM}${dd}-${hh}${mm}${ss}-0${state.orderSequence}`;
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+
+      const colors = {
+        success: 'bg-navy-900 border-sky-400 text-white',
+        info: 'bg-navy-800 border-sky-400 text-white',
+        warning: 'bg-amber-600 border-amber-300 text-white',
+        error: 'bg-rose-600 border-rose-300 text-white',
+      };
+
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border-l-4 shadow-xl text-xs sm:text-sm font-semibold transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.innerHTML = `
+        <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span>
+        <span>${message}</span>
+      `;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 300);
+      }, 3400);
+    }
+
+    function showCartItemTooltip(targetEl, fullText) {
+      const tooltip = document.getElementById('cart-item-tooltip');
+      if (!tooltip || !fullText) return;
+
+      tooltip.textContent = fullText;
+      tooltip.classList.remove('hidden');
+
+      const rect = targetEl.getBoundingClientRect();
+      const tipRect = tooltip.getBoundingClientRect();
+
+      let top = rect.top - tipRect.height - 8;
+      if (top < 8) {
+        top = rect.bottom + 8;
+      }
+
+      let left = rect.left;
+      if (left + tipRect.width > window.innerWidth - 12) {
+        left = window.innerWidth - tipRect.width - 12;
+      }
+      if (left < 12) {
+        left = 12;
+      }
+
+      tooltip.style.top = `${top}px`;
+      tooltip.style.left = `${left}px`;
+    }
+
+    function hideCartItemTooltip() {
+      const tooltip = document.getElementById('cart-item-tooltip');
+      if (tooltip) {
+        tooltip.classList.add('hidden');
+      }
+    }
+
+    function updateLiveClocks() {
+      const nowDate = new Date();
+      const now = getFormattedDateTime(nowDate);
+      document.getElementById('live-date').textContent = now.dateStr;
+      document.getElementById('live-time').textContent = now.timeStr;
+      document.getElementById('receipt-datetime').textContent = now.full;
+
+      const orderNumEl = document.getElementById('receipt-order-number');
+      if (orderNumEl) {
+        orderNumEl.textContent = getCurrentOrderCode(nowDate);
+      }
+    }
+
+    // =========================================================================
+    // 3. EXCEL IMPORT & SAMPLE TEMPLATE GENERATION (PRODUCT CATALOG)
+    // =========================================================================
+    function downloadSampleExcelTemplate() {
+      if (!isPosUnlocked()) return;
+      try {
+        const templateRows = [
+          { 'item #': 'BEV-001', 'item name': 'Bottled Mineral Water 500ml', 'unit': 'bottle', 'price': 15.00, 'category': 'Beverages' },
+          { 'item #': 'GRO-101', 'item name': 'Premium Jasmine Rice', 'unit': 'kg', 'price': 56.00, 'category': 'Groceries' },
+          { 'item #': 'HRD-201', 'item name': 'Electrical Copper Wire #12', 'unit': 'meter', 'price': 34.50, 'category': 'Hardware' },
+          { 'item #': 'SCH-301', 'item name': 'Spiral Composition Notebook', 'unit': 'pcs', 'price': 28.00, 'category': 'School Supplies' },
+        ];
+
+        const worksheet = XLSX.utils.json_to_sheet(templateRows);
+        worksheet['!cols'] = [
+          { wch: 14 },
+          { wch: 32 },
+          { wch: 12 },
+          { wch: 12 },
+          { wch: 20 },
+        ];
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, 'Products');
+        XLSX.writeFile(workbook, 'SmallShop_Product_List_Template.xlsx');
+        showToast('Downloaded sample Excel product template!', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Could not generate Excel template.', 'error');
+      }
+    }
+
+    function handleExcelUpload(event) {
+      if (!isPosUnlocked()) return;
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          const rawRows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+          if (!rawRows || rawRows.length === 0) {
+            showToast('The uploaded Excel sheet appears to be empty.', 'warning');
+            return;
+          }
+
+          const parsedProducts = [];
+          rawRows.forEach((row, index) => {
+            const normalizedRow = {};
+            Object.keys(row).forEach((key) => {
+              normalizedRow[key.trim().toLowerCase()] = row[key];
+            });
+
+            const itemNo = String(
+              normalizedRow['item #'] ??
+              normalizedRow['item#'] ??
+              normalizedRow['item no'] ??
+              normalizedRow['item no.'] ??
+              normalizedRow['id'] ??
+              normalizedRow['code'] ??
+              `ITEM-${String(index + 1).padStart(3, '0')}`
+            ).trim();
+
+            const name = String(
+              normalizedRow['item name'] ??
+              normalizedRow['name'] ??
+              normalizedRow['product'] ??
+              normalizedRow['description'] ??
+              ''
+            ).trim();
+
+            const unit = String(
+              normalizedRow['unit'] ??
+              normalizedRow['uom'] ??
+              'pcs'
+            ).trim() || 'pcs';
+
+            const rawPrice =
+              normalizedRow['price'] ??
+              normalizedRow['unit price'] ??
+              normalizedRow['amount'] ??
+              0;
+            const price = parseFloat(String(rawPrice).replace(/[^0-9.-]+/g, '')) || 0;
+
+            const category = String(
+              normalizedRow['category'] ??
+              normalizedRow['cat'] ??
+              'Uncategorized'
+            ).trim() || 'Uncategorized';
+
+            if (name) {
+              parsedProducts.push({
+                itemNo,
+                name,
+                unit,
+                price,
+                category,
+              });
+            }
+          });
+
+          if (parsedProducts.length === 0) {
+            showToast('No valid product rows found. Ensure columns: item #, item name, unit, price, category.', 'error');
+            return;
+          }
+
+          state.products = parsedProducts;
+          state.selectedCategory = 'ALL';
+          state.searchQuery = '';
+          state.catalogSourceLabel = `Active Excel File: ${file.name}`;
+
+          document.getElementById('search-input').value = '';
+          document.getElementById('clear-search-btn').classList.add('hidden');
+          document.getElementById('catalog-source-label').textContent = state.catalogSourceLabel;
+
+          assignRandomizedCategoryColors(true);
+          saveStateToStorage();
+          renderCategories();
+          renderProducts();
+          showToast(`Loaded ${parsedProducts.length} items from "${file.name}"`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast('Error reading Excel file. Please check the format.', 'error');
+        } finally {
+          event.target.value = '';
+        }
+      };
+
+      reader.readAsArrayBuffer(file);
+    }
+
+    // =========================================================================
+    // 4. ALPHABETICAL CATEGORY TABS (RANDOMIZED UI-FITTING COLORS) & CATALOG
+    // =========================================================================
+    function getAlphabeticalCategories() {
+      const uniqueCategories = new Set();
+      state.products.forEach((p) => {
+        if (p.category) uniqueCategories.add(p.category.trim());
+      });
+      return Array.from(uniqueCategories).sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' })
+      );
+    }
+
+    function assignRandomizedCategoryColors(forceReRoll = false) {
+      const keys = ['ALL', ...getAlphabeticalCategories()];
+      const paletteLen = CATEGORY_COLOR_PALETTE.length;
+
+      if (forceReRoll) {
+        state.categoryColorMap = {};
+      }
+
+      const buildShuffledIndices = () => {
+        const arr = Array.from({ length: paletteLen }, (_, idx) => idx);
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+      };
+
+      let pool = buildShuffledIndices();
+      let prevIdx = -1;
+
+      keys.forEach((key) => {
+        const existingIdx = state.categoryColorMap[key];
+        if (
+          !forceReRoll &&
+          typeof existingIdx === 'number' &&
+          existingIdx >= 0 &&
+          existingIdx < paletteLen
+        ) {
+          prevIdx = existingIdx;
+          return;
+        }
+
+        if (pool.length === 0) {
+          pool = buildShuffledIndices();
+        }
+
+        let pickPos = 0;
+        if (pool[0] === prevIdx && pool.length > 1) {
+          pickPos = 1;
+        }
+        const chosenIdx = pool.splice(pickPos, 1)[0];
+        state.categoryColorMap[key] = chosenIdx;
+        prevIdx = chosenIdx;
+      });
+    }
+
+    function getCategoryTheme(categoryKey) {
+      const idx = state.categoryColorMap[categoryKey];
+      if (typeof idx === 'number' && CATEGORY_COLOR_PALETTE[idx]) {
+        return CATEGORY_COLOR_PALETTE[idx];
+      }
+      const fallbackIdx = Math.floor(Math.random() * CATEGORY_COLOR_PALETTE.length);
+      state.categoryColorMap[categoryKey] = fallbackIdx;
+      return CATEGORY_COLOR_PALETTE[fallbackIdx];
+    }
+
+    function renderCategories() {
+      const tabsContainer = document.getElementById('category-tabs');
+      const categories = getAlphabeticalCategories();
+
+      assignRandomizedCategoryColors(false);
+
+      if (state.selectedCategory !== 'ALL' && !categories.includes(state.selectedCategory)) {
+        state.selectedCategory = 'ALL';
+        saveStateToStorage();
+      }
+
+      const allCount = state.products.length;
+      const allTheme = getCategoryTheme('ALL');
+      const isAllActive = state.selectedCategory === 'ALL';
+
+      let html = `
+        <button type="button" data-category="ALL"
+          class="category-tab shrink-0 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all duration-150 flex items-center gap-1.5 border ${
+            isAllActive ? allTheme.active : allTheme.idle
+          }">
+          <span>All Items</span>
+          <span class="px-1.5 py-0.2 rounded-md text-[11px] font-extrabold ${
+            isAllActive ? allTheme.activeBadge : allTheme.idleBadge
+          }">${allCount}</span>
+        </button>
+      `;
+
+      categories.forEach((cat) => {
+        const count = state.products.filter((p) => p.category === cat).length;
+        const isActive = state.selectedCategory === cat;
+        const theme = getCategoryTheme(cat);
+
+        html += `
+          <button type="button" data-category="${escapeHtml(cat)}"
+            class="category-tab shrink-0 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all duration-150 flex items-center gap-1.5 border ${
+              isActive ? theme.active : theme.idle
+            }">
+            <span>${escapeHtml(cat)}</span>
+            <span class="px-1.5 py-0.2 rounded-md text-[11px] font-extrabold ${
+              isActive ? theme.activeBadge : theme.idleBadge
+            }">${count}</span>
+          </button>
+        `;
+      });
+
+      tabsContainer.innerHTML = html;
+
+      document.getElementById('active-category-info').textContent =
+        state.selectedCategory === 'ALL'
+          ? 'Showing All Categories (Sorted A–Z)'
+          : `Category: ${state.selectedCategory}`;
+
+      tabsContainer.querySelectorAll('.category-tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!isPosUnlocked()) return;
+          state.selectedCategory = btn.getAttribute('data-category');
+          saveStateToStorage();
+          renderCategories();
+          renderProducts();
+        });
+      });
+    }
+
+    function renderProducts() {
+      const grid = document.getElementById('product-grid');
+      const emptyState = document.getElementById('empty-products-state');
+      const countBadge = document.getElementById('product-count-badge');
+
+      const query = state.searchQuery.trim().toLowerCase();
+
+      const filtered = state.products
+        .filter((item) => {
+          const matchesCat =
+            state.selectedCategory === 'ALL' || item.category === state.selectedCategory;
+          const matchesQuery =
+            !query ||
+            item.name.toLowerCase().includes(query) ||
+            item.itemNo.toLowerCase().includes(query) ||
+            item.category.toLowerCase().includes(query);
+          return matchesCat && matchesQuery;
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+      countBadge.textContent = `${filtered.length} ${filtered.length === 1 ? 'item' : 'items'}`;
+
+      if (filtered.length === 0) {
+        grid.innerHTML = '';
+        grid.classList.add('hidden');
+        emptyState.classList.remove('hidden');
+        emptyState.classList.add('flex');
+        return;
+      }
+
+      grid.classList.remove('hidden');
+      emptyState.classList.add('hidden');
+      emptyState.classList.remove('flex');
+
+      grid.innerHTML = filtered
+        .map((product) => {
+          const inCartItem = state.cart.find((c) => c.itemNo === product.itemNo);
+          const qtyInCart = inCartItem ? inCartItem.qty : 0;
+
+          return `
+            <button type="button" data-item-no="${escapeHtml(product.itemNo)}"
+              class="product-card group relative text-left bg-white dark:bg-slate-900 hover:bg-sky-50/70 dark:hover:bg-slate-800/90 rounded-2xl p-3.5 border ${
+                qtyInCart > 0
+                  ? 'border-sky-500 ring-2 ring-sky-400/30 shadow-sm'
+                  : 'border-slate-200 dark:border-slate-800 hover:border-sky-400 dark:hover:border-sky-500'
+              } transition-all duration-150 active:scale-[0.98] flex flex-col justify-between min-h-[132px]">
+              
+              <!-- Top Row: Item # & In-Cart Qty Pill -->
+              <div class="flex items-center justify-between gap-1 w-full mb-2">
+                <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 group-hover:bg-navy-900 dark:group-hover:bg-sky-500 group-hover:text-white dark:group-hover:text-navy-950 transition">
+                  ${escapeHtml(product.itemNo)}
+                </span>
+                ${
+                  qtyInCart > 0
+                    ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500 text-navy-950 shadow-xs">
+                        ${qtyInCart} in cart
+                       </span>`
+                    : `<span class="text-[10px] font-semibold text-slate-400 truncate max-w-[90px]">
+                        ${escapeHtml(product.category)}
+                       </span>`
+                }
+              </div>
+
+              <!-- Middle: Item Name -->
+              <div class="my-1">
+                <h3 class="text-sm font-bold text-navy-900 dark:text-white leading-snug line-clamp-2 group-hover:text-navy-800 dark:group-hover:text-sky-300">
+                  ${escapeHtml(product.name)}
+                </h3>
+              </div>
+
+              <!-- Bottom: Price & Unit -->
+              <div class="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-baseline justify-between w-full">
+                <span class="text-base font-extrabold font-mono text-navy-900 dark:text-sky-300">
+                  ${formatMoney(product.price)}
+                </span>
+                <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300">
+                  / ${escapeHtml(product.unit)}
+                </span>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+
+      grid.querySelectorAll('.product-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          if (!isPosUnlocked()) return;
+          const itemNo = card.getAttribute('data-item-no');
+          addItemToReceipt(itemNo);
+        });
+      });
+    }
+
+    // =========================================================================
+    // 5. RECEIPT / CART LOGIC (Add, Increment, Decrement, Remove Item, Discount)
+    // =========================================================================
+    function addItemToReceipt(itemNo) {
+      if (!isPosUnlocked()) return;
+      const product = state.products.find((p) => p.itemNo === itemNo);
+      if (!product) return;
+
+      const existingIndex = state.cart.findIndex((c) => c.itemNo === itemNo);
+      if (existingIndex > -1) {
+        state.cart[existingIndex].qty += 1;
+      } else {
+        state.cart.push({
+          itemNo: product.itemNo,
+          name: product.name,
+          unit: product.unit,
+          price: product.price,
+          category: product.category,
+          qty: 1,
+        });
+      }
+
+      saveStateToStorage();
+      renderReceipt();
+      renderProducts();
+    }
+
+    function updateCartItemQty(itemNo, delta) {
+      if (!isPosUnlocked()) return;
+      const idx = state.cart.findIndex((c) => c.itemNo === itemNo);
+      if (idx === -1) return;
+
+      const newQty = state.cart[idx].qty + delta;
+      if (newQty <= 0) {
+        state.cart.splice(idx, 1);
+      } else {
+        state.cart[idx].qty = newQty;
+      }
+
+      hideCartItemTooltip();
+      saveStateToStorage();
+      renderReceipt();
+      renderProducts();
+    }
+
+    function removeCartItem(itemNo) {
+      if (!isPosUnlocked()) return;
+      const idx = state.cart.findIndex((c) => c.itemNo === itemNo);
+      if (idx === -1) return;
+      const removedName = state.cart[idx].name;
+      state.cart.splice(idx, 1);
+      hideCartItemTooltip();
+      saveStateToStorage();
+      renderReceipt();
+      renderProducts();
+      showToast(`Removed "${removedName}" from receipt`, 'info');
+    }
+
+    function clearCart() {
+      if (!isPosUnlocked()) return;
+      if (state.cart.length === 0 && !state.cashTendered && state.selectedDiscounts.length === 0) return;
+      state.cart = [];
+      state.cashTendered = '';
+      state.selectedDiscounts = [];
+      state.discountPercent = 20;
+      const cashEl = document.getElementById('cash-tendered');
+      cashEl.value = '';
+      cashEl.classList.remove('border-rose-500', 'ring-2', 'ring-rose-500/30');
+      cashEl.classList.add('border-sky-300', 'dark:border-sky-700');
+      syncDiscountControlsDOM();
+      hideCartItemTooltip();
+      saveStateToStorage();
+      renderReceipt();
+      renderProducts();
+      showToast('Current receipt cleared', 'info');
+    }
+
+    function calculateCartTotals() {
+      let totalQty = 0;
+      let subtotal = 0;
+      state.cart.forEach((item) => {
+        totalQty += item.qty;
+        subtotal += item.price * item.qty;
+      });
+
+      const discountEnabled = state.selectedDiscounts.length > 0;
+      const discountLabel = state.selectedDiscounts[0] || '';
+      const discountPercent = discountEnabled ? Number(state.discountPercent) || 0 : 0;
+      const discountAmount = Number(((subtotal * discountPercent) / 100).toFixed(2));
+      const grandTotal = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+
+      return {
+        totalQty,
+        subtotal,
+        discountEnabled,
+        discountTypes: [...state.selectedDiscounts],
+        discountLabel,
+        discountPercent,
+        discountAmount,
+        grandTotal,
+      };
+    }
+
+    function updateChangeDisplay() {
+      const { grandTotal } = calculateCartTotals();
+      const rawCash = document.getElementById('cash-tendered').value.trim();
+      const cashInput = parseFloat(rawCash);
+      const changeEl = document.getElementById('cash-change');
+
+      if (rawCash === '' || isNaN(cashInput)) {
+        changeEl.textContent = state.cart.length > 0 ? 'Enter cash' : formatMoney(0);
+        changeEl.className = state.cart.length > 0
+          ? 'text-xs font-mono font-bold text-amber-600 dark:text-amber-400'
+          : 'text-sm font-mono font-extrabold text-sky-600 dark:text-sky-400';
+      } else if (cashInput < grandTotal) {
+        changeEl.textContent = 'Insufficient';
+        changeEl.className = 'text-xs font-mono font-bold text-rose-600 dark:text-rose-400';
+      } else {
+        changeEl.textContent = formatMoney(cashInput - grandTotal);
+        changeEl.className = 'text-sm font-mono font-extrabold text-emerald-600 dark:text-emerald-400';
+      }
+    }
+
+    function renderReceipt() {
+      const container = document.getElementById('receipt-items-container');
+      const emptyPlaceholder = document.getElementById('empty-cart-placeholder');
+      const orderNumEl = document.getElementById('receipt-order-number');
+      const totalQtyEl = document.getElementById('receipt-total-qty');
+      const subtotalEl = document.getElementById('receipt-subtotal');
+      const discountRowEl = document.getElementById('receipt-discount-row');
+      const discountLabelEl = document.getElementById('receipt-discount-label');
+      const discountAmountEl = document.getElementById('receipt-discount-amount');
+      const grandTotalEl = document.getElementById('receipt-grand-total');
+
+      orderNumEl.textContent = getCurrentOrderCode(new Date());
+
+      const {
+        totalQty,
+        subtotal,
+        discountEnabled,
+        discountLabel,
+        discountPercent,
+        discountAmount,
+        grandTotal,
+      } = calculateCartTotals();
+
+      totalQtyEl.textContent = totalQty;
+      subtotalEl.textContent = formatMoney(subtotal);
+
+      if (discountEnabled) {
+        discountRowEl.classList.remove('hidden');
+        discountLabelEl.textContent = `${discountLabel} (${discountPercent}%):`;
+        discountLabelEl.title = `${discountLabel} (${discountPercent}%)`;
+        discountAmountEl.textContent = `-${formatMoney(discountAmount)}`;
+      } else {
+        discountRowEl.classList.add('hidden');
+      }
+
+      grandTotalEl.textContent = formatMoney(grandTotal);
+      updateChangeDisplay();
+
+      if (state.cart.length === 0) {
+        container.innerHTML = '';
+        container.classList.add('hidden');
+        emptyPlaceholder.classList.remove('hidden');
+        hideCartItemTooltip();
+        return;
+      }
+
+      emptyPlaceholder.classList.add('hidden');
+      container.classList.remove('hidden');
+
+      container.innerHTML = state.cart
+        .map((item) => {
+          const lineTotal = item.price * item.qty;
+          return `
+            <div class="py-2.5 flex items-center justify-between gap-2 group">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="font-mono text-[10px] font-bold text-slate-400 shrink-0">${escapeHtml(item.itemNo)}</span>
+                  <div
+                    tabindex="0"
+                    data-full-name="${escapeHtml(item.name)}"
+                    class="cart-item-name text-sm font-bold text-navy-900 dark:text-white truncate cursor-help hover:text-sky-700 dark:hover:text-sky-400 focus:text-sky-700 focus:outline-none transition-colors">
+                    ${escapeHtml(item.name)}
+                  </div>
+                </div>
+                <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  ${formatMoney(item.price)} / <span class="font-semibold text-sky-700 dark:text-sky-400">${escapeHtml(item.unit)}</span>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 rounded-xl p-1 border border-slate-200 dark:border-slate-700 shrink-0">
+                <button type="button" data-action="dec" data-item-no="${escapeHtml(item.itemNo)}"
+                  title="Decrease quantity"
+                  class="cart-qty-btn w-7 h-7 rounded-lg bg-white dark:bg-slate-900 hover:bg-sky-100 dark:hover:bg-slate-700 text-navy-900 dark:text-white font-extrabold text-sm flex items-center justify-center shadow-2xs transition active:scale-90">
+                  −
+                </button>
+                <span class="w-7 text-center font-mono text-xs font-extrabold text-navy-900 dark:text-white">
+                  ${item.qty}
+                </span>
+                <button type="button" data-action="inc" data-item-no="${escapeHtml(item.itemNo)}"
+                  title="Increase quantity"
+                  class="cart-qty-btn w-7 h-7 rounded-lg bg-white dark:bg-slate-900 hover:bg-sky-100 dark:hover:bg-slate-700 text-navy-900 dark:text-white font-extrabold text-sm flex items-center justify-center shadow-2xs transition active:scale-90">
+                  +
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="font-mono text-sm font-extrabold text-navy-900 dark:text-sky-300 w-20 text-right">
+                  ${formatMoney(lineTotal)}
+                </span>
+                <button type="button" data-item-no="${escapeHtml(item.itemNo)}"
+                  title="Remove item from receipt"
+                  class="remove-item-btn p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition active:scale-90">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      container.querySelectorAll('.cart-item-name').forEach((nameEl) => {
+        const triggerShow = () => {
+          const fullName = nameEl.getAttribute('data-full-name') || nameEl.textContent.trim();
+          showCartItemTooltip(nameEl, fullName);
+        };
+        nameEl.addEventListener('mouseenter', triggerShow);
+        nameEl.addEventListener('mousemove', triggerShow);
+        nameEl.addEventListener('focus', triggerShow);
+        nameEl.addEventListener('mouseleave', hideCartItemTooltip);
+        nameEl.addEventListener('blur', hideCartItemTooltip);
+      });
+
+      container.querySelectorAll('.cart-qty-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const itemNo = btn.getAttribute('data-item-no');
+          const delta = btn.getAttribute('data-action') === 'inc' ? 1 : -1;
+          updateCartItemQty(itemNo, delta);
+        });
+      });
+
+      container.querySelectorAll('.remove-item-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const itemNo = btn.getAttribute('data-item-no');
+          removeCartItem(itemNo);
+        });
+      });
+    }
+
+    // =========================================================================
+    // 6. CONFIRM, PRINT RECEIPT & SAVE ORDER TO PERSISTENT LOG
+    // =========================================================================
+    function buildThermalReceiptHTML(order) {
+      const itemsRows = order.items
+        .map(
+          (item) => `
+          <div style="margin-bottom: 6px; border-bottom: 1px dashed #ccc; padding-bottom: 4px;">
+            <div style="font-weight: bold;">${escapeHtml(item.name)}</div>
+            <div style="display: flex; justify-content: space-between; font-size: 11px;">
+              <span>${item.qty} ${escapeHtml(item.unit)} x ${formatMoney(item.price)}</span>
+              <span style="font-weight: bold;">${formatMoney(item.qty * item.price)}</span>
+            </div>
+          </div>
+        `
+        )
+        .join('');
+
+      const subtotalVal = order.subtotal !== undefined ? order.subtotal : order.grandTotal;
+      const discountTypeText = order.discountLabel || 'Discount';
+      const discountSection =
+        order.discountEnabled && order.discountPercent > 0
+          ? `
+          <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 2px;">
+            <span>Subtotal:</span>
+            <span>${formatMoney(subtotalVal)}</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; font-size: 11px;">
+            <span>${escapeHtml(discountTypeText)} (${order.discountPercent}%):</span>
+            <span>-${formatMoney(order.discountAmount || 0)}</span>
+          </div>
+        `
+          : '';
+
+      const cashSection =
+        order.cashTendered !== undefined && order.cashTendered !== null
+          ? `
+          <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 4px;">
+            <span>CASH TENDERED:</span>
+            <span>${formatMoney(order.cashTendered)}</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; font-size: 11px;">
+            <span>CHANGE:</span>
+            <span>${formatMoney(order.change)}</span>
+          </div>
+        `
+          : '';
+
+      const cashierBlock = order.cashier
+        ? `
+          <div style="font-size: 10px; margin-top: 4px; border-top: 1px dashed #999; padding-top: 4px;">
+            <div>Cashier: <strong>${escapeHtml(order.cashier.nickname)}</strong> (${escapeHtml(order.cashier.firstName)} ${escapeHtml(order.cashier.lastName)})</div>
+            <div>Emp No.: ${escapeHtml(order.cashier.employeeNo)}</div>
+          </div>
+        `
+        : '';
+
+      const storeTitle =
+        (order.storeName && order.storeName.trim()) ||
+        (order.cashier && order.cashier.storeName && order.cashier.storeName.trim()) ||
+        (state.activeCashier && state.activeCashier.storeName && state.activeCashier.storeName.trim()) ||
+        'SMALLSHOP POS';
+
+      return `
+        <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 8px;">
+          <div style="font-size: 16px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase;">${escapeHtml(storeTitle)}</div>
+          <div style="font-size: 11px;">Temporary Sales Receipt</div>
+          <div style="font-size: 11px; margin-top: 4px;">Order #: <strong>${escapeHtml(order.orderId)}</strong></div>
+          <div style="font-size: 10px;">${escapeHtml(order.dateTime)}</div>
+          ${cashierBlock}
+        </div>
+
+        <div style="margin-bottom: 8px;">
+          ${itemsRows}
+        </div>
+
+        <div style="border-top: 2px solid #000; padding-top: 6px;">
+          <div style="display: flex; justify-content: space-between; font-size: 11px;">
+            <span>Total Items:</span>
+            <span>${order.totalQty}</span>
+          </div>
+          ${discountSection}
+          <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; margin-top: 4px;">
+            <span>GRAND TOTAL:</span>
+            <span>${formatMoney(order.grandTotal)}</span>
+          </div>
+          ${cashSection}
+        </div>
+
+        <div style="text-align: center; margin-top: 14px; border-top: 1px dashed #000; padding-top: 8px; font-size: 10px;">
+          Thank you for shopping with us!<br/>
+          Please come again.
+        </div>
+      `;
+    }
+
+    function printOrderReceipt(order) {
+      const printArea = document.getElementById('thermal-receipt-print');
+      printArea.innerHTML = buildThermalReceiptHTML(order);
+      window.print();
+    }
+
+    function highlightInvalidCashInput() {
+      const cashEl = document.getElementById('cash-tendered');
+      if (!cashEl) return;
+      cashEl.classList.remove('border-sky-300', 'dark:border-sky-700');
+      cashEl.classList.add('border-rose-500', 'ring-2', 'ring-rose-500/30');
+      cashEl.focus();
+      cashEl.select();
+    }
+
+    function confirmPrintAndSaveOrder() {
+      if (!isPosUnlocked()) {
+        showToast('POS is locked. Please unlock with your password first.', 'error');
+        return;
+      }
+
+      if (state.cart.length === 0) {
+        showToast('Please add at least one item before printing a receipt.', 'warning');
+        return;
+      }
+
+      const {
+        totalQty,
+        subtotal,
+        discountEnabled,
+        discountTypes,
+        discountLabel,
+        discountPercent,
+        discountAmount,
+        grandTotal,
+      } = calculateCartTotals();
+
+      const cashEl = document.getElementById('cash-tendered');
+      const rawCash = cashEl.value.trim();
+      const cashInput = parseFloat(rawCash);
+
+      if (rawCash === '' || isNaN(cashInput)) {
+        highlightInvalidCashInput();
+        showToast('Cannot print & save: Cash Tendered cannot be blank.', 'error');
+        return;
+      }
+
+      if (cashInput < grandTotal) {
+        highlightInvalidCashInput();
+        showToast(
+          `Cannot print & save: Cash Tendered (${formatMoney(cashInput)}) is below Grand Total (${formatMoney(grandTotal)}).`,
+          'error'
+        );
+        return;
+      }
+
+      cashEl.classList.remove('border-rose-500', 'ring-2', 'ring-rose-500/30');
+      cashEl.classList.add('border-sky-300', 'dark:border-sky-700');
+
+      const exactTimestamp = new Date();
+      const now = getFormattedDateTime(exactTimestamp);
+      const orderCode = getCurrentOrderCode(exactTimestamp);
+      const change = Number((cashInput - grandTotal).toFixed(2));
+
+      const completedOrder = {
+        orderId: orderCode,
+        dateTime: now.full,
+        dateOnly: now.dateStr,
+        timeOnly: now.timeStr,
+        storeName: state.activeCashier.storeName || 'SMALLSHOP POS',
+        cashier: {
+          storeName: state.activeCashier.storeName || 'SMALLSHOP POS',
+          employeeNo: state.activeCashier.employeeNo,
+          lastName: state.activeCashier.lastName,
+          firstName: state.activeCashier.firstName,
+          nickname: state.activeCashier.nickname,
+        },
+        items: state.cart.map((item) => ({ ...item })),
+        totalQty,
+        subtotal,
+        discountEnabled,
+        discountTypes,
+        discountLabel,
+        discountPercent,
+        discountAmount,
+        grandTotal,
+        cashTendered: cashInput,
+        change,
+      };
+
+      state.savedOrders.unshift(completedOrder);
+      state.orderSequence += 1;
+
+      state.cart = [];
+      state.cashTendered = '';
+      state.selectedDiscounts = [];
+      state.discountPercent = 20;
+      cashEl.value = '';
+      syncDiscountControlsDOM();
+      hideCartItemTooltip();
+      saveStateToStorage();
+
+      printOrderReceipt(completedOrder);
+
+      renderReceipt();
+      renderProducts();
+      renderSavedOrders();
+
+      showToast(`Order ${completedOrder.orderId} saved & sent to printer!`, 'success');
+    }
+
+    // =========================================================================
+    // 7. SAVED ORDERS & IMPORTED SAVED ORDERS LOGS, TABS & EXCEL EXPORT/IMPORT
+    // =========================================================================
+    function switchOrdersTab(tabName) {
+      state.activeOrdersTab = tabName === 'import' ? 'import' : 'saved';
+
+      const tabSavedBtn = document.getElementById('tab-btn-saved-orders');
+      const tabImportBtn = document.getElementById('tab-btn-import-orders');
+      const panelSaved = document.getElementById('panel-saved-orders');
+      const panelImport = document.getElementById('panel-import-orders');
+
+      const badgeSaved = document.getElementById('tab-badge-saved-count');
+      const badgeImport = document.getElementById('tab-badge-imported-count');
+
+      if (state.activeOrdersTab === 'saved') {
+        tabSavedBtn.setAttribute('aria-selected', 'true');
+        tabSavedBtn.className =
+          'px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-extrabold transition flex items-center gap-2 border-t-2 border-x bg-navy-900 text-white border-navy-900 shadow-xs';
+        badgeSaved.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500 text-navy-950';
+
+        tabImportBtn.setAttribute('aria-selected', 'false');
+        tabImportBtn.className =
+          'px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-extrabold transition flex items-center gap-2 border-t-2 border-x bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-slate-700 hover:text-navy-900 dark:hover:text-white';
+        badgeImport.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200';
+
+        panelSaved.classList.remove('hidden');
+        panelImport.classList.add('hidden');
+      } else {
+        tabImportBtn.setAttribute('aria-selected', 'true');
+        tabImportBtn.className =
+          'px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-extrabold transition flex items-center gap-2 border-t-2 border-x bg-navy-900 text-white border-navy-900 shadow-xs';
+        badgeImport.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500 text-navy-950';
+
+        tabSavedBtn.setAttribute('aria-selected', 'false');
+        tabSavedBtn.className =
+          'px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-extrabold transition flex items-center gap-2 border-t-2 border-x bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-slate-700 hover:text-navy-900 dark:hover:text-white';
+        badgeSaved.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200';
+
+        panelImport.classList.remove('hidden');
+        panelSaved.classList.add('hidden');
+      }
+
+      saveStateToStorage();
+    }
+
+    function buildOrdersTableRowsHTML(ordersList, sourceTag) {
+      return ordersList
+        .map((order) => {
+          const itemsSummary = order.items
+            .map((i) => `${i.name} (${i.qty} ${i.unit})`)
+            .join(', ');
+
+          const discTitle = order.discountLabel ? `${order.discountLabel} ` : '';
+          const discountBadge =
+            order.discountEnabled && order.discountPercent > 0
+              ? `<span class="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${escapeHtml(discTitle)}-${order.discountPercent}%</span>`
+              : '';
+
+          const cashierHtml =
+            order.cashier && (order.cashier.nickname || order.cashier.employeeNo)
+              ? `<div class="text-xs font-bold text-navy-900 dark:text-white">${escapeHtml(order.cashier.nickname || 'Cashier')}</div>
+                 <div class="font-mono text-[10px] text-slate-500 dark:text-slate-400">${escapeHtml(order.cashier.employeeNo || 'N/A')}</div>`
+              : `<span class="text-xs text-slate-400">N/A</span>`;
+
+          return `
+            <tr class="hover:bg-sky-50/60 dark:hover:bg-slate-800/60 transition">
+              <td class="py-3.5 px-4 font-mono font-extrabold text-navy-900 dark:text-sky-200 whitespace-nowrap">
+                <span class="px-2.5 py-1 rounded-lg bg-sky-100 dark:bg-sky-950 text-navy-900 dark:text-sky-200 border border-sky-200 dark:border-sky-800">
+                  ${escapeHtml(order.orderId)}
+                </span>
+              </td>
+              <td class="py-3.5 px-4 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                ${escapeHtml(order.dateTime)}
+              </td>
+              <td class="py-3.5 px-4 whitespace-nowrap">
+                ${cashierHtml}
+              </td>
+              <td class="py-3.5 px-4 text-slate-700 dark:text-slate-200 max-w-md">
+                <div class="line-clamp-2 text-xs sm:text-sm">${escapeHtml(itemsSummary)}${discountBadge}</div>
+              </td>
+              <td class="py-3.5 px-4 text-center font-bold text-navy-900 dark:text-white">
+                ${order.totalQty}
+              </td>
+              <td class="py-3.5 px-4 text-right font-mono font-extrabold text-navy-900 dark:text-sky-300 whitespace-nowrap">
+                ${formatMoney(order.grandTotal)}
+              </td>
+              <td class="py-3.5 px-4 text-center whitespace-nowrap">
+                <div class="inline-flex items-center gap-1.5">
+                  <button type="button" data-source="${sourceTag}" data-order-id="${escapeHtml(order.orderId)}"
+                    class="view-order-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-slate-700 text-navy-900 dark:text-slate-200 transition">
+                    Details
+                  </button>
+                  <button type="button" data-source="${sourceTag}" data-order-id="${escapeHtml(order.orderId)}"
+                    class="reprint-order-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-navy-900 dark:bg-sky-600 hover:bg-sky-600 dark:hover:bg-sky-500 text-white transition">
+                    Reprint
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    function bindOrderRowActionListeners(tbodyEl) {
+      tbodyEl.querySelectorAll('.view-order-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const orderId = btn.getAttribute('data-order-id');
+          const source = btn.getAttribute('data-source') || 'saved';
+          openOrderDetailModal(orderId, source);
+        });
+      });
+
+      tbodyEl.querySelectorAll('.reprint-order-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const orderId = btn.getAttribute('data-order-id');
+          const source = btn.getAttribute('data-source') || 'saved';
+          const list = source === 'import' ? state.importedOrders : state.savedOrders;
+          const order = list.find((o) => o.orderId === orderId);
+          if (order) printOrderReceipt(order);
+        });
+      });
+    }
+
+    function renderSavedOrders() {
+      const tbody = document.getElementById('saved-orders-tbody');
+      const emptyBox = document.getElementById('empty-saved-orders');
+      const countBadge = document.getElementById('saved-orders-count-badge');
+      const revenueBadge = document.getElementById('saved-orders-revenue-badge');
+      const tabBadge = document.getElementById('tab-badge-saved-count');
+
+      const totalOrders = state.savedOrders.length;
+      const totalRevenue = state.savedOrders.reduce((sum, o) => sum + o.grandTotal, 0);
+
+      countBadge.textContent = `${totalOrders} ${totalOrders === 1 ? 'Order' : 'Orders'}`;
+      revenueBadge.textContent = `Total Sales: ${formatMoney(totalRevenue)}`;
+      if (tabBadge) tabBadge.textContent = String(totalOrders);
+
+      if (totalOrders === 0) {
+        tbody.innerHTML = '';
+        emptyBox.classList.remove('hidden');
+        return;
+      }
+
+      emptyBox.classList.add('hidden');
+      tbody.innerHTML = buildOrdersTableRowsHTML(state.savedOrders, 'saved');
+      bindOrderRowActionListeners(tbody);
+    }
+
+    function renderImportedOrders() {
+      const tbody = document.getElementById('imported-orders-tbody');
+      const emptyBox = document.getElementById('empty-imported-orders');
+      const countBadge = document.getElementById('imported-orders-count-badge');
+      const revenueBadge = document.getElementById('imported-orders-revenue-badge');
+      const tabBadge = document.getElementById('tab-badge-imported-count');
+      const sourceLabel = document.getElementById('imported-orders-source-label');
+      const clearBtn = document.getElementById('btn-clear-imported-orders');
+
+      const totalOrders = state.importedOrders.length;
+      const totalRevenue = state.importedOrders.reduce((sum, o) => sum + o.grandTotal, 0);
+
+      countBadge.textContent = `${totalOrders} ${totalOrders === 1 ? 'Order' : 'Orders'}`;
+      revenueBadge.textContent = `Total Sales: ${formatMoney(totalRevenue)}`;
+      if (tabBadge) tabBadge.textContent = String(totalOrders);
+
+      if (totalOrders === 0) {
+        tbody.innerHTML = '';
+        emptyBox.classList.remove('hidden');
+        clearBtn.classList.add('hidden');
+        sourceLabel.textContent =
+          'Import a Saved Orders Excel (.xlsx) file previously exported from the [Saved Orders] tab to view total sales, inspect details, reprint receipts, or re-export.';
+        return;
+      }
+
+      emptyBox.classList.add('hidden');
+      clearBtn.classList.remove('hidden');
+      sourceLabel.textContent = state.importedFileName
+        ? `Loaded from file: "${state.importedFileName}" • View total sales, inspect details, reprint receipts, or re-export.`
+        : 'Showing imported saved orders.';
+
+      tbody.innerHTML = buildOrdersTableRowsHTML(state.importedOrders, 'import');
+      bindOrderRowActionListeners(tbody);
+    }
+
+    function showImportOrdersError(detailMessage) {
+      const banner = document.getElementById('import-orders-error-banner');
+      const detailEl = document.getElementById('import-orders-error-detail');
+      if (detailEl) {
+        detailEl.textContent =
+          detailMessage || 'Excel file is incorrect. Please upload a valid Saved Orders Excel file exported from SmallShop POS.';
+      }
+      if (banner) {
+        banner.classList.remove('hidden');
+      }
+      showToast('Excel file is incorrect', 'error');
+    }
+
+    function hideImportOrdersError() {
+      const banner = document.getElementById('import-orders-error-banner');
+      if (banner) {
+        banner.classList.add('hidden');
+      }
+    }
+
+    function clearImportedOrders() {
+      if (!isPosUnlocked()) return;
+      state.importedOrders = [];
+      state.importedFileName = '';
+      hideImportOrdersError();
+      saveStateToStorage();
+      renderImportedOrders();
+      showToast('Cleared imported saved orders preview.', 'info');
+    }
+
+    function handleImportSavedOrdersExcel(event) {
+      if (!isPosUnlocked()) return;
+      const file = event.target.files[0];
+      if (!file) return;
+
+      hideImportOrdersError();
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+
+          if (!workbook || !Array.isArray(workbook.SheetNames)) {
+            showImportOrdersError('Excel file is incorrect. Unable to read workbook sheets.');
+            return;
+          }
+
+          const summarySheetName = workbook.SheetNames.find(
+            (name) => name.trim().toLowerCase() === 'orders summary'
+          );
+          const itemizedSheetName = workbook.SheetNames.find(
+            (name) => name.trim().toLowerCase() === 'itemized sales'
+          );
+
+          if (!summarySheetName || !itemizedSheetName) {
+            showImportOrdersError(
+              'Excel file is incorrect. Missing required "Orders Summary" and "Itemized Sales" sheets from a SmallShop POS export.'
+            );
+            return;
+          }
+
+          const rawSummaryRows = XLSX.utils.sheet_to_json(workbook.Sheets[summarySheetName], { defval: '' });
+          const rawItemizedRows = XLSX.utils.sheet_to_json(workbook.Sheets[itemizedSheetName], { defval: '' });
+
+          if (!rawSummaryRows || rawSummaryRows.length === 0 || !rawItemizedRows || rawItemizedRows.length === 0) {
+            showImportOrdersError('Excel file is incorrect. The Saved Orders sheets are empty.');
+            return;
+          }
+
+          const firstSummaryKeys = Object.keys(rawSummaryRows[0]).map((k) => k.trim().toLowerCase());
+          const requiredSummaryCols = ['order #', 'date & time', 'total quantity', 'grand total'];
+          const hasAllSummaryCols = requiredSummaryCols.every((col) => firstSummaryKeys.includes(col));
+
+          const firstItemizedKeys = Object.keys(rawItemizedRows[0]).map((k) => k.trim().toLowerCase());
+          const requiredItemizedCols = ['order #', 'item #', 'item name', 'unit', 'unit price', 'quantity'];
+          const hasAllItemizedCols = requiredItemizedCols.every((col) => firstItemizedKeys.includes(col));
+
+          if (!hasAllSummaryCols || !hasAllItemizedCols) {
+            showImportOrdersError(
+              'Excel file is incorrect. Required columns do not match a SmallShop POS Saved Orders export.'
+            );
+            return;
+          }
+
+          const itemsByOrderId = new Map();
+          let invalidItemRowDetected = false;
+
+          rawItemizedRows.forEach((row) => {
+            const norm = {};
+            Object.keys(row).forEach((k) => {
+              norm[k.trim().toLowerCase()] = row[k];
+            });
+
+            const orderId = String(norm['order #'] ?? '').trim();
+            if (!orderId || orderId.toUpperCase().startsWith('TOTAL')) {
+              return;
+            }
+
+            const itemNo = String(norm['item #'] ?? '').trim();
+            const itemName = String(norm['item name'] ?? '').trim();
+            const category = String(norm['category'] ?? 'General').trim() || 'General';
+            const unit = String(norm['unit'] ?? 'pcs').trim() || 'pcs';
+            const unitPrice = parseFloat(String(norm['unit price'] ?? '').replace(/[^0-9.-]+/g, ''));
+            const qty = parseFloat(String(norm['quantity'] ?? '').replace(/[^0-9.-]+/g, ''));
+
+            if (!itemName || isNaN(unitPrice) || isNaN(qty) || qty <= 0) {
+              invalidItemRowDetected = true;
+              return;
+            }
+
+            if (!itemsByOrderId.has(orderId)) {
+              itemsByOrderId.set(orderId, []);
+            }
+            itemsByOrderId.get(orderId).push({
+              itemNo: itemNo || 'ITEM',
+              name: itemName,
+              category,
+              unit,
+              price: unitPrice,
+              qty,
+            });
+          });
+
+          if (invalidItemRowDetected || itemsByOrderId.size === 0) {
+            showImportOrdersError(
+              'Excel file is incorrect. Itemized product rows are missing or contain invalid quantities/prices.'
+            );
+            return;
+          }
+
+          const parsedOrders = [];
+          let invalidSummaryRowDetected = false;
+
+          rawSummaryRows.forEach((row) => {
+            const norm = {};
+            Object.keys(row).forEach((k) => {
+              norm[k.trim().toLowerCase()] = row[k];
+            });
+
+            const orderId = String(norm['order #'] ?? '').trim();
+            if (
+              !orderId ||
+              orderId.toUpperCase().startsWith('TOTAL') ||
+              orderId.toUpperCase().startsWith('EXPORTED BY') ||
+              orderId.toUpperCase().startsWith('SALES SUMMARY') ||
+              orderId === 'Store Name' ||
+              orderId === 'Employee No.' ||
+              orderId === 'Last Name' ||
+              orderId === 'First Name' ||
+              orderId === 'Nickname' ||
+              orderId === 'Total Orders Count' ||
+              orderId === 'Total Discounts Given' ||
+              orderId === 'Total Sales Revenue'
+            ) {
+              return;
+            }
+
+            const dateTime = String(norm['date & time'] ?? '').trim();
+            const totalQty = parseFloat(String(norm['total quantity'] ?? '').replace(/[^0-9.-]+/g, ''));
+            const grandTotal = parseFloat(String(norm['grand total'] ?? '').replace(/[^0-9.-]+/g, ''));
+
+            if (!dateTime || isNaN(totalQty) || totalQty <= 0 || isNaN(grandTotal) || grandTotal < 0) {
+              invalidSummaryRowDetected = true;
+              return;
+            }
+
+            const matchedItems = itemsByOrderId.get(orderId);
+            if (!matchedItems || matchedItems.length === 0) {
+              invalidSummaryRowDetected = true;
+              return;
+            }
+
+            const subtotalRaw = parseFloat(String(norm['subtotal'] ?? '').replace(/[^0-9.-]+/g, ''));
+            const subtotal = !isNaN(subtotalRaw)
+              ? subtotalRaw
+              : matchedItems.reduce((acc, it) => acc + it.price * it.qty, 0);
+
+            const discountTypeRaw = String(norm['discount type'] ?? 'None').trim();
+            const discountPctRaw = parseFloat(String(norm['discount (%)'] ?? '0').replace(/[^0-9.-]+/g, '')) || 0;
+            const discountAmtRaw = parseFloat(String(norm['discount amount'] ?? '0').replace(/[^0-9.-]+/g, '')) || 0;
+            const discountEnabled =
+              discountTypeRaw !== '' &&
+              discountTypeRaw.toLowerCase() !== 'none' &&
+              (discountPctRaw > 0 || discountAmtRaw > 0);
+
+            const cashTendered = parseFloat(String(norm['cash tendered'] ?? '0').replace(/[^0-9.-]+/g, '')) || 0;
+            const change = parseFloat(String(norm['change'] ?? '0').replace(/[^0-9.-]+/g, '')) || 0;
+
+            const empNo = String(norm['employee no.'] ?? '').trim();
+            const lastName = String(norm['cashier last name'] ?? '').trim();
+            const firstName = String(norm['cashier first name'] ?? '').trim();
+            const nickname = String(norm['cashier nickname'] ?? '').trim();
+
+            const hasCashierInfo = Boolean(
+              (empNo && empNo !== 'N/A') ||
+              (nickname && nickname !== 'N/A') ||
+              (firstName && firstName !== 'N/A')
+            );
+
+            parsedOrders.push({
+              orderId,
+              dateTime,
+              cashier: hasCashierInfo
+                ? {
+                    employeeNo: empNo || 'N/A',
+                    lastName: lastName || '',
+                    firstName: firstName || '',
+                    nickname: nickname || firstName || empNo || 'Cashier',
+                  }
+                : null,
+              items: matchedItems,
+              totalQty,
+              subtotal,
+              discountEnabled,
+              discountTypes: discountEnabled ? [discountTypeRaw] : [],
+              discountLabel: discountEnabled ? discountTypeRaw : '',
+              discountPercent: discountEnabled ? discountPctRaw : 0,
+              discountAmount: discountEnabled ? discountAmtRaw : 0,
+              grandTotal,
+              cashTendered,
+              change,
+            });
+          });
+
+          if (invalidSummaryRowDetected || parsedOrders.length === 0) {
+            showImportOrdersError(
+              'Excel file is incorrect. Order summary records are corrupted or do not match itemized sales.'
+            );
+            return;
+          }
+
+          state.importedOrders = parsedOrders.reverse();
+          state.importedFileName = file.name;
+          hideImportOrdersError();
+
+          saveStateToStorage();
+          renderImportedOrders();
+
+          const totalSales = state.importedOrders.reduce((sum, o) => sum + o.grandTotal, 0);
+          showToast(
+            `Imported ${state.importedOrders.length} order(s) from "${file.name}" — Total Sales: ${formatMoney(totalSales)}`,
+            'success'
+          );
+        } catch (err) {
+          console.error('Saved Orders Excel import error:', err);
+          showImportOrdersError('Excel file is incorrect. Failed to parse the uploaded spreadsheet.');
+        } finally {
+          event.target.value = '';
+        }
+      };
+
+      reader.onerror = function () {
+        showImportOrdersError('Excel file is incorrect. Unable to read file from disk.');
+        event.target.value = '';
+      };
+
+      reader.readAsArrayBuffer(file);
+    }
+
+    function openOrderDetailModal(orderId, source = 'saved') {
+      const list = source === 'import' ? state.importedOrders : state.savedOrders;
+      const order = list.find((o) => o.orderId === orderId);
+      if (!order) return;
+
+      state.modalOrderId = orderId;
+      state.modalOrderSource = source;
+      document.getElementById('modal-order-title').textContent = `Receipt ${order.orderId}`;
+      document.getElementById('modal-order-datetime').textContent = order.dateTime;
+
+      const subtotalVal = order.subtotal !== undefined ? order.subtotal : order.grandTotal;
+      const discountTypeText = order.discountLabel || 'Discount';
+      const discountBlock =
+        order.discountEnabled && order.discountPercent > 0
+          ? `
+          <div class="flex justify-between text-xs text-slate-600 dark:text-slate-300">
+            <span>Subtotal:</span>
+            <span class="font-mono font-bold text-navy-900 dark:text-white">${formatMoney(subtotalVal)}</span>
+          </div>
+          <div class="flex justify-between text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
+            <span>${escapeHtml(discountTypeText)} (${order.discountPercent}%):</span>
+            <span class="font-mono font-bold">-${formatMoney(order.discountAmount || 0)}</span>
+          </div>
+        `
+          : '';
+
+      const cashierInfoHtml = order.cashier
+        ? `
+          <div class="bg-slate-50 dark:bg-slate-800 rounded-xl p-3 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs">
+            <div>
+              <span class="text-slate-400 font-bold uppercase text-[10px] block">Cashier</span>
+              <span class="font-bold text-navy-900 dark:text-white">${escapeHtml(order.cashier.firstName)} ${escapeHtml(order.cashier.lastName)} (${escapeHtml(order.cashier.nickname)})</span>
+            </div>
+            <span class="font-mono font-bold px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950 text-navy-900 dark:text-sky-200">${escapeHtml(order.cashier.employeeNo)}</span>
+          </div>
+        `
+        : '';
+
+      const body = document.getElementById('modal-order-body');
+      body.innerHTML = `
+        ${cashierInfoHtml}
+        <div class="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+          ${order.items
+            .map(
+              (item) => `
+              <div class="p-3 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
+                <div>
+                  <div class="font-bold text-navy-900 dark:text-white">${escapeHtml(item.name)}</div>
+                  <div class="text-xs text-slate-500 dark:text-slate-400">
+                    ${escapeHtml(item.itemNo)} • ${item.qty} ${escapeHtml(item.unit)} × ${formatMoney(item.price)}
+                  </div>
+                </div>
+                <div class="font-mono font-extrabold text-navy-900 dark:text-sky-300">
+                  ${formatMoney(item.qty * item.price)}
+                </div>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+        <div class="bg-sky-50 dark:bg-slate-800 rounded-xl p-3.5 border border-sky-200 dark:border-slate-700 space-y-1">
+          <div class="flex justify-between text-xs text-slate-600 dark:text-slate-300">
+            <span>Total Quantity:</span>
+            <span class="font-bold text-navy-900 dark:text-white">${order.totalQty}</span>
+          </div>
+          ${discountBlock}
+          <div class="flex justify-between text-base font-extrabold text-navy-900 dark:text-white pt-1 border-t border-sky-200/80 dark:border-slate-700">
+            <span>Grand Total:</span>
+            <span class="font-mono text-sky-700 dark:text-sky-300">${formatMoney(order.grandTotal)}</span>
+          </div>
+        </div>
+      `;
+
+      const modal = document.getElementById('order-detail-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeOrderDetailModal() {
+      const modal = document.getElementById('order-detail-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      state.modalOrderId = null;
+      state.modalOrderSource = 'saved';
+    }
+
+    function generateAndDownloadOrdersWorkbook(ordersSourceList, filenamePrefix, emptyWarningMsg, successPrefix) {
+      if (!isPosUnlocked()) return;
+      if (!ordersSourceList || ordersSourceList.length === 0) {
+        showToast(emptyWarningMsg, 'warning');
+        return;
+      }
+
+      try {
+        const chronologicalOrders = [...ordersSourceList].reverse();
+        let totalOrdersQty = 0;
+        let totalSubtotalAmount = 0;
+        let totalDiscountAmount = 0;
+        let totalSalesAmount = 0;
+        let totalCashTendered = 0;
+        let totalChangeAmount = 0;
+
+        const summaryRows = chronologicalOrders.map((order) => {
+          const qty = Number(order.totalQty) || 0;
+          const subtotal = Number(((order.subtotal !== undefined ? order.subtotal : order.grandTotal) || 0).toFixed(2));
+          const discountType = order.discountEnabled ? (order.discountLabel || 'Discount') : 'None';
+          const discountPct = order.discountEnabled ? Number(order.discountPercent) || 0 : 0;
+          const discountAmt = Number((order.discountAmount || 0).toFixed(2));
+          const grand = Number((order.grandTotal || 0).toFixed(2));
+          const cash = Number((order.cashTendered || 0).toFixed(2));
+          const chg = Number((order.change || 0).toFixed(2));
+
+          const empNo = order.cashier ? order.cashier.employeeNo : 'N/A';
+          const lastName = order.cashier ? order.cashier.lastName : 'N/A';
+          const firstName = order.cashier ? order.cashier.firstName : 'N/A';
+          const nickname = order.cashier ? order.cashier.nickname : 'N/A';
+
+          totalOrdersQty += qty;
+          totalSubtotalAmount += subtotal;
+          totalDiscountAmount += discountAmt;
+          totalSalesAmount += grand;
+          totalCashTendered += cash;
+          totalChangeAmount += chg;
+
+          return {
+            'Order #': order.orderId,
+            'Date & Time': order.dateTime,
+            'Employee No.': empNo,
+            'Cashier Last Name': lastName,
+            'Cashier First Name': firstName,
+            'Cashier Nickname': nickname,
+            'Items Summary': order.items
+              .map((i) => `${i.name} (${i.qty} ${i.unit})`)
+              .join('; '),
+            'Total Quantity': qty,
+            'Subtotal': subtotal,
+            'Discount Type': discountType,
+            'Discount (%)': discountPct,
+            'Discount Amount': discountAmt,
+            'Grand Total': grand,
+            'Cash Tendered': cash,
+            'Change': chg,
+          };
+        });
+
+        const detailedRows = [];
+        let totalItemizedQty = 0;
+        let totalItemizedSales = 0;
+
+        chronologicalOrders.forEach((order) => {
+          const empNo = order.cashier ? order.cashier.employeeNo : 'N/A';
+          const cashierName = order.cashier
+            ? `${order.cashier.nickname} (${order.cashier.firstName} ${order.cashier.lastName})`
+            : 'N/A';
+
+          order.items.forEach((item) => {
+            const lineTotal = Number((item.price * item.qty).toFixed(2));
+            totalItemizedQty += Number(item.qty) || 0;
+            totalItemizedSales += lineTotal;
+
+            detailedRows.push({
+              'Order #': order.orderId,
+              'Date & Time': order.dateTime,
+              'Employee No.': empNo,
+              'Cashier': cashierName,
+              'Item #': item.itemNo,
+              'Item Name': item.name,
+              'Category': item.category,
+              'Unit': item.unit,
+              'Unit Price': Number(item.price.toFixed(2)),
+              'Quantity': item.qty,
+              'Line Total': lineTotal,
+            });
+          });
+        });
+
+        const wb = XLSX.utils.book_new();
+
+        const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+        const lastOrderDataRow = summaryRows.length + 1;
+        const summaryTotalRowIndex = lastOrderDataRow + 2;
+
+        XLSX.utils.sheet_add_aoa(
+          wsSummary,
+          [
+            [],
+            [
+              'TOTAL SALES',
+              '',
+              '',
+              '',
+              '',
+              '',
+              `${chronologicalOrders.length} Total Order(s)`,
+              totalOrdersQty,
+              Number(totalSubtotalAmount.toFixed(2)),
+              '',
+              '',
+              Number(totalDiscountAmount.toFixed(2)),
+              Number(totalSalesAmount.toFixed(2)),
+              Number(totalCashTendered.toFixed(2)),
+              Number(totalChangeAmount.toFixed(2)),
+            ],
+            [],
+            ['EXPORTED BY (ACTIVE CASHIER)', 'Details'],
+            ['Store Name', state.activeCashier.storeName || 'SMALLSHOP POS'],
+            ['Employee No.', state.activeCashier.employeeNo],
+            ['Last Name', state.activeCashier.lastName],
+            ['First Name', state.activeCashier.firstName],
+            ['Nickname', state.activeCashier.nickname],
+            [],
+            ['SALES SUMMARY', 'Value'],
+            ['Total Orders Count', chronologicalOrders.length],
+            ['Total Discounts Given', Number(totalDiscountAmount.toFixed(2))],
+            ['Total Sales Revenue', Number(totalSalesAmount.toFixed(2))],
+          ],
+          { origin: -1 }
+        );
+
+        wsSummary[`H${summaryTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(H2:H${lastOrderDataRow})`,
+          v: totalOrdersQty,
+        };
+        wsSummary[`I${summaryTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(I2:I${lastOrderDataRow})`,
+          v: Number(totalSubtotalAmount.toFixed(2)),
+        };
+        wsSummary[`L${summaryTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(L2:L${lastOrderDataRow})`,
+          v: Number(totalDiscountAmount.toFixed(2)),
+        };
+        wsSummary[`M${summaryTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(M2:M${lastOrderDataRow})`,
+          v: Number(totalSalesAmount.toFixed(2)),
+        };
+        wsSummary[`N${summaryTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(N2:N${lastOrderDataRow})`,
+          v: Number(totalCashTendered.toFixed(2)),
+        };
+        wsSummary[`O${summaryTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(O2:O${lastOrderDataRow})`,
+          v: Number(totalChangeAmount.toFixed(2)),
+        };
+
+        const summaryCountRowIndex = summaryTotalRowIndex + 10;
+        const summaryDiscountRowIndex = summaryTotalRowIndex + 11;
+        const summaryRevenueRowIndex = summaryTotalRowIndex + 12;
+        wsSummary[`B${summaryCountRowIndex}`] = {
+          t: 'n',
+          f: `COUNTA(A2:A${lastOrderDataRow})`,
+          v: chronologicalOrders.length,
+        };
+        wsSummary[`B${summaryDiscountRowIndex}`] = {
+          t: 'n',
+          f: `SUM(L2:L${lastOrderDataRow})`,
+          v: Number(totalDiscountAmount.toFixed(2)),
+        };
+        wsSummary[`B${summaryRevenueRowIndex}`] = {
+          t: 'n',
+          f: `SUM(M2:M${lastOrderDataRow})`,
+          v: Number(totalSalesAmount.toFixed(2)),
+        };
+
+        wsSummary['!cols'] = [
+          { wch: 24 },
+          { wch: 24 },
+          { wch: 15 },
+          { wch: 18 },
+          { wch: 18 },
+          { wch: 18 },
+          { wch: 46 },
+          { wch: 15 },
+          { wch: 15 },
+          { wch: 22 },
+          { wch: 14 },
+          { wch: 16 },
+          { wch: 16 },
+          { wch: 15 },
+          { wch: 14 },
+        ];
+        XLSX.utils.book_append_sheet(wb, wsSummary, 'Orders Summary');
+
+        const wsDetails = XLSX.utils.json_to_sheet(detailedRows);
+        const lastDetailDataRow = detailedRows.length + 1;
+        const detailTotalRowIndex = lastDetailDataRow + 2;
+
+        XLSX.utils.sheet_add_aoa(
+          wsDetails,
+          [
+            [],
+            [
+              'TOTAL ITEMIZED SALES',
+              '',
+              '',
+              '',
+              '',
+              `${detailedRows.length} Line Item(s)`,
+              '',
+              '',
+              '',
+              totalItemizedQty,
+              Number(totalItemizedSales.toFixed(2)),
+            ],
+          ],
+          { origin: -1 }
+        );
+
+        wsDetails[`J${detailTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(J2:J${lastDetailDataRow})`,
+          v: totalItemizedQty,
+        };
+        wsDetails[`K${detailTotalRowIndex}`] = {
+          t: 'n',
+          f: `SUM(K2:K${lastDetailDataRow})`,
+          v: Number(totalItemizedSales.toFixed(2)),
+        };
+
+        wsDetails['!cols'] = [
+          { wch: 24 },
+          { wch: 24 },
+          { wch: 15 },
+          { wch: 28 },
+          { wch: 14 },
+          { wch: 30 },
+          { wch: 18 },
+          { wch: 10 },
+          { wch: 14 },
+          { wch: 12 },
+          { wch: 16 },
+        ];
+        XLSX.utils.book_append_sheet(wb, wsDetails, 'Itemized Sales');
+
+        const stamp = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(wb, `${filenamePrefix}_${stamp}.xlsx`);
+        showToast(
+          `${successPrefix} ${ordersSourceList.length} order(s) — Total Sales: ${formatMoney(totalSalesAmount)}!`,
+          'success'
+        );
+      } catch (err) {
+        console.error(err);
+        showToast('Failed to export orders to Excel.', 'error');
+      }
+    }
+
+    function exportSavedOrdersToExcel() {
+      generateAndDownloadOrdersWorkbook(
+        state.savedOrders,
+        'SmallShop_POS_Saved_Orders',
+        'No saved orders to export yet.',
+        'Exported'
+      );
+    }
+
+    function reexportImportedOrdersToExcel() {
+      generateAndDownloadOrdersWorkbook(
+        state.importedOrders,
+        'SmallShop_POS_Reexported_Orders',
+        'No imported saved orders to re-export yet.',
+        'Re-exported'
+      );
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    // =========================================================================
+    // 8. INITIALIZATION & EVENT LISTENERS
+    // =========================================================================
+    document.addEventListener('DOMContentLoaded', () => {
+      // Restore saved state & theme preference from localStorage
+      loadStateFromStorage();
+      applyTheme(state.theme, false);
+
+      // Listen for OS system color scheme changes when 'system' theme is active
+      if (window.matchMedia) {
+        const systemDarkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+        const handleSystemThemeChange = () => {
+          if (state.theme === 'system') {
+            applyTheme('system', false);
+          }
+        };
+        if (typeof systemDarkMedia.addEventListener === 'function') {
+          systemDarkMedia.addEventListener('change', handleSystemThemeChange);
+        } else if (typeof systemDarkMedia.addListener === 'function') {
+          systemDarkMedia.addListener(handleSystemThemeChange);
+        }
+      }
+
+      // Ensure randomized UI-fitting colors exist for all categories
+      assignRandomizedCategoryColors(false);
+      saveStateToStorage();
+
+      // Apply lock/unlock state immediately based on activeCashier & isLocked
+      applyCashierLockState();
+
+      // Guarantee latest state is saved right before any page refresh or close
+      window.addEventListener('beforeunload', () => {
+        saveStateToStorage();
+      });
+
+      // Sidebar Drawer Hover & Click Listeners
+      const hamburgerBtn = document.getElementById('btn-sidebar-hamburger');
+      const sidebarDrawer = document.getElementById('pos-sidebar-drawer');
+      const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+      const closeSidebarBtn = document.getElementById('btn-close-sidebar');
+
+      hamburgerBtn.addEventListener('mouseenter', () => {
+        openSidebarDrawer(false);
+      });
+      hamburgerBtn.addEventListener('mouseleave', () => {
+        scheduleSidebarHoverClose();
+      });
+      hamburgerBtn.addEventListener('click', () => {
+        if (!isPosUnlocked()) return;
+        const isClosed = sidebarDrawer.classList.contains('-translate-x-full');
+        if (isClosed || !sidebarPinned) {
+          openSidebarDrawer(true);
+        } else {
+          closeSidebarDrawer(true);
+        }
+      });
+
+      sidebarDrawer.addEventListener('mouseenter', () => {
+        clearTimeout(sidebarHoverTimeout);
+      });
+      sidebarDrawer.addEventListener('mouseleave', () => {
+        scheduleSidebarHoverClose();
+      });
+
+      closeSidebarBtn.addEventListener('click', () => {
+        closeSidebarDrawer(true);
+      });
+      sidebarBackdrop.addEventListener('click', () => {
+        closeSidebarDrawer(true);
+      });
+
+      // Theme Selector Listener (Light Mode / Dark Mode / System)
+      const themeSelect = document.getElementById('theme-select');
+      if (themeSelect) {
+        themeSelect.value = state.theme;
+        themeSelect.addEventListener('change', (e) => {
+          const chosenTheme = e.target.value;
+          applyTheme(chosenTheme, true);
+          const labelMap = { light: 'Light Mode', dark: 'Dark Mode', system: 'System Theme' };
+          showToast(`Theme switched to ${labelMap[chosenTheme] || chosenTheme}`, 'info');
+        });
+      }
+
+      // Cashier Lock Screen Event Listeners
+      document.getElementById('btn-download-sample-cashier').addEventListener('click', downloadSampleCashierTxt);
+      document.getElementById('cashier-file-input').addEventListener('change', handleCashierTxtUpload);
+      document.getElementById('btn-reupload-cashier').addEventListener('click', () => {
+        resetCashierUploadStep('Select a cashier_info.txt file to switch cashiers.', 'info');
+        applyCashierLockState();
+      });
+      document.getElementById('cashier-password-form').addEventListener('submit', handleCashierPasswordSubmit);
+
+      document.getElementById('btn-toggle-password-vis').addEventListener('click', () => {
+        const passInput = document.getElementById('cashier-password-input');
+        passInput.type = passInput.type === 'password' ? 'text' : 'password';
+        passInput.focus();
+      });
+
+      // Header Cashier Badge "Lock" Button
+      document.getElementById('btn-switch-cashier').addEventListener('click', lockPosTerminal);
+
+      // Sync restored inputs and labels with DOM
+      const currencySelect = document.getElementById('currency-select');
+      if (currencySelect) {
+        currencySelect.value = state.currency;
+      }
+
+      const catalogSourceEl = document.getElementById('catalog-source-label');
+      if (catalogSourceEl) {
+        catalogSourceEl.textContent = state.catalogSourceLabel;
+      }
+
+      const searchInput = document.getElementById('search-input');
+      const clearSearchBtn = document.getElementById('clear-search-btn');
+      if (searchInput) {
+        searchInput.value = state.searchQuery;
+        if (state.searchQuery.length > 0) {
+          clearSearchBtn.classList.remove('hidden');
+        }
+      }
+
+      const cashTenderedInput = document.getElementById('cash-tendered');
+      if (cashTenderedInput && state.cashTendered) {
+        cashTenderedInput.value = state.cashTendered;
+      }
+
+      syncDiscountControlsDOM();
+
+      const receiptItemsContainer = document.getElementById('receipt-items-container');
+      if (receiptItemsContainer) {
+        receiptItemsContainer.addEventListener('scroll', hideCartItemTooltip);
+      }
+      window.addEventListener('scroll', hideCartItemTooltip, true);
+
+      updateLiveClocks();
+      setInterval(updateLiveClocks, 1000);
+
+      renderCategories();
+      renderProducts();
+      renderReceipt();
+      renderSavedOrders();
+      renderImportedOrders();
+      switchOrdersTab(state.activeOrdersTab);
+
+      // Single-Selection Discount Checkboxes & Percentage Dropdown Listeners
+      const discountCheckboxes = document.querySelectorAll('.discount-type-checkbox');
+      const discountSelect = document.getElementById('discount-percent-select');
+
+      discountCheckboxes.forEach((cb) => {
+        cb.addEventListener('change', () => {
+          if (!isPosUnlocked()) return;
+          const clickedType = cb.getAttribute('data-discount-type');
+
+          if (cb.checked) {
+            discountCheckboxes.forEach((otherBox) => {
+              if (otherBox !== cb) {
+                otherBox.checked = false;
+              }
+            });
+            state.selectedDiscounts = [clickedType];
+          } else {
+            state.selectedDiscounts = [];
+            state.discountPercent = 20;
+          }
+
+          syncDiscountControlsDOM();
+          saveStateToStorage();
+          renderReceipt();
+        });
+      });
+
+      discountSelect.addEventListener('change', (e) => {
+        if (!isPosUnlocked()) return;
+        state.discountPercent = parseInt(e.target.value, 10) || 20;
+        saveStateToStorage();
+        renderReceipt();
+      });
+
+      // Excel Import & Template Buttons (Product Catalog)
+      document.getElementById('excel-file-input').addEventListener('change', handleExcelUpload);
+      document.getElementById('btn-download-template').addEventListener('click', downloadSampleExcelTemplate);
+
+      // Currency Selector
+      currencySelect.addEventListener('change', (e) => {
+        if (!isPosUnlocked()) return;
+        state.currency = e.target.value;
+        saveStateToStorage();
+        renderProducts();
+        renderReceipt();
+        renderSavedOrders();
+        renderImportedOrders();
+      });
+
+      // Product Search Filter
+      searchInput.addEventListener('input', (e) => {
+        if (!isPosUnlocked()) return;
+        state.searchQuery = e.target.value;
+        if (state.searchQuery.length > 0) {
+          clearSearchBtn.classList.remove('hidden');
+        } else {
+          clearSearchBtn.classList.add('hidden');
+        }
+        saveStateToStorage();
+        renderProducts();
+      });
+
+      clearSearchBtn.addEventListener('click', () => {
+        if (!isPosUnlocked()) return;
+        state.searchQuery = '';
+        searchInput.value = '';
+        clearSearchBtn.classList.add('hidden');
+        saveStateToStorage();
+        renderProducts();
+      });
+
+      // Cash Tendered Input
+      cashTenderedInput.addEventListener('input', (e) => {
+        if (!isPosUnlocked()) return;
+        cashTenderedInput.classList.remove('border-rose-500', 'ring-2', 'ring-rose-500/30');
+        cashTenderedInput.classList.add('border-sky-300', 'dark:border-sky-700');
+        state.cashTendered = e.target.value;
+        saveStateToStorage();
+        updateChangeDisplay();
+      });
+
+      // Receipt Action Buttons
+      document.getElementById('btn-clear-cart').addEventListener('click', clearCart);
+      document.getElementById('btn-print-save-order').addEventListener('click', confirmPrintAndSaveOrder);
+
+      // Saved Orders & Import Saved Orders Tab Controls
+      document.getElementById('tab-btn-saved-orders').addEventListener('click', () => {
+        if (!isPosUnlocked()) return;
+        switchOrdersTab('saved');
+      });
+      document.getElementById('tab-btn-import-orders').addEventListener('click', () => {
+        if (!isPosUnlocked()) return;
+        switchOrdersTab('import');
+      });
+
+      // Export Saved Orders Button
+      document.getElementById('btn-export-orders').addEventListener('click', exportSavedOrdersToExcel);
+
+      // Import Saved Orders Tab Controls
+      document.getElementById('import-saved-orders-input').addEventListener('change', handleImportSavedOrdersExcel);
+      document.getElementById('btn-reexport-imported-orders').addEventListener('click', reexportImportedOrdersToExcel);
+      document.getElementById('btn-clear-imported-orders').addEventListener('click', clearImportedOrders);
+      document.getElementById('btn-dismiss-import-error').addEventListener('click', hideImportOrdersError);
+
+      // Order Detail Modal Controls
+      document.getElementById('btn-close-modal').addEventListener('click', closeOrderDetailModal);
+      document.getElementById('btn-modal-done').addEventListener('click', closeOrderDetailModal);
+      document.getElementById('btn-modal-reprint').addEventListener('click', () => {
+        if (!state.modalOrderId) return;
+        const list = state.modalOrderSource === 'import' ? state.importedOrders : state.savedOrders;
+        const order = list.find((o) => o.orderId === state.modalOrderId);
+        if (order) printOrderReceipt(order);
+      });
+      document.getElementById('order-detail-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'order-detail-modal') closeOrderDetailModal();
+      });
+
+      // Cashier-Password Guarded Reset POS Modal Controls
+      const resetConfirmInput = document.getElementById('reset-confirm-input');
+      const confirmResetBtn = document.getElementById('btn-confirm-reset');
+
+      document.getElementById('btn-open-reset-modal').addEventListener('click', openResetModal);
+      document.getElementById('btn-close-reset-modal').addEventListener('click', closeResetModal);
+      document.getElementById('btn-cancel-reset').addEventListener('click', closeResetModal);
+      document.getElementById('reset-pos-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'reset-pos-modal') closeResetModal();
+      });
+
+      document.getElementById('btn-toggle-reset-pass-vis').addEventListener('click', () => {
+        resetConfirmInput.type = resetConfirmInput.type === 'password' ? 'text' : 'password';
+        resetConfirmInput.focus();
+      });
+
+      resetConfirmInput.addEventListener('input', (e) => {
+        hideResetPasswordError();
+        confirmResetBtn.disabled = e.target.value.length === 0;
+      });
+
+      resetConfirmInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && resetConfirmInput.value.length > 0) {
+          e.preventDefault();
+          verifyAndExecutePosReset();
+        } else if (e.key === 'Escape') {
+          closeResetModal();
+        }
+      });
+
+      confirmResetBtn.addEventListener('click', () => {
+        verifyAndExecutePosReset();
+      });
+
+      // Close sidebar drawer on Escape key
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !sidebarDrawer.classList.contains('-translate-x-full')) {
+          closeSidebarDrawer(true);
+        }
+      });
+    });
+  </script>
+</body>
+</html>
